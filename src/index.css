@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    background-color: #f3f6f5;
+    overflow-x: hidden;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  label,
+  select {
+    touch-action: manipulation;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.pt-safe {
+  padding-top: 0px;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.header-offset {
+  padding-top: 53px;
+  padding-top: calc(53px + env(safe-area-inset-top, 0px));
+}
+
+@media (min-width: 1024px) {
+  .header-offset {
+    padding-top: 65px;
+    padding-top: calc(65px + env(safe-area-inset-top, 0px));
+  }
+}
+
+.pb-safe {
+  padding-bottom: 0.5rem;
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
+}
+
+.pb-nav-safe {
+  padding-bottom: 6.5rem;
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+}
+
+.day-row-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: 72px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
