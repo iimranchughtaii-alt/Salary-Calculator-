@@ -201,7 +201,6 @@ export default defineConfig(() => {
           theme_color: '#0F766E',
           background_color: '#061814',
           display: 'standalone',
-          orientation: 'portrait',
           start_url: '/',
           scope: '/',
           categories: ['finance', 'business', 'productivity'],

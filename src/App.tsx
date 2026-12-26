@@ -184,7 +184,7 @@ export default function App() {
     <div className="min-h-screen bg-[#F3F6F5] text-slate-900 flex flex-col">
       {/* Top Navigation Bar (Fixed across Android 5-16 so Save Now / Save JPG stay pinned) */}
       <header className="no-print fixed top-0 left-0 right-0 z-30 border-b border-slate-200 bg-white pt-safe">
-        <div className="mx-auto flex h-[52px] lg:h-[64px] max-w-7xl items-center justify-between gap-2 sm:gap-4 lg:gap-8 px-3 sm:px-6">
+        <div className="mx-auto flex h-[52px] md:h-[64px] max-w-7xl items-center justify-between gap-2 sm:gap-4 lg:gap-8 px-3 sm:px-6">
           {/* Zone 1: Brand Logo + Single-line Wordmark */}
           <button
             type="button"
@@ -204,7 +204,7 @@ export default function App() {
           {/* Zone 2: Desktop Teal Segmented Nav Switcher */}
           <nav
             aria-label="Primary Desktop Navigation"
-            className="hidden lg:flex items-center gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs font-semibold"
+            className="hidden md:flex items-center gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs font-semibold"
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -240,7 +240,7 @@ export default function App() {
                   forceSave();
                   notify('Changes saved successfully!');
                 }}
-                className={`inline-flex h-[36px] lg:h-[40px] items-center gap-1.5 rounded-xl px-3 sm:px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex h-[36px] md:h-[40px] items-center gap-1.5 rounded-xl px-3 sm:px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   hasUnsavedChanges
                     ? 'bg-slate-900 text-white hover:bg-slate-800 ring-2 ring-amber-400/70'
                     : 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
@@ -259,7 +259,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => runGuardedAction(() => { void handleQuickJpgDownload(); })}
-                className="inline-flex h-[36px] lg:h-[40px] items-center gap-1.5 rounded-xl bg-teal-700 px-3 sm:px-3.5 text-xs font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex h-[36px] md:h-[40px] items-center gap-1.5 rounded-xl bg-teal-700 px-3 sm:px-3.5 text-xs font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <ImageIcon className="h-3.5 w-3.5 shrink-0" />
                 <span>Save JPG</span>
@@ -367,7 +367,7 @@ export default function App() {
 
       {/* Floating Save / Download Confirmation Notice */}
       {toastMessage && (
-        <div className="no-print fixed bottom-20 lg:bottom-6 left-1/2 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2">
+        <div className="no-print fixed bottom-20 md:bottom-6 left-1/2 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2">
           <div className="flex items-center gap-2.5 rounded-xl border border-teal-700 bg-slate-900 px-4 py-3 text-xs font-semibold text-white shadow-lg">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-400" />
             <span>{toastMessage}</span>
@@ -376,7 +376,7 @@ export default function App() {
       )}
 
       {/* Main Content Canvas */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pt-3 pb-nav-safe sm:px-6 sm:pt-5 lg:py-6 lg:pb-12">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 pt-3 pb-nav-safe sm:px-6 sm:pt-5 md:py-6 md:pb-12">
         {activeTab === 'attendance' && (
           <AttendanceTab
             salaryConfig={activeWorkspace.salaryConfig}
@@ -701,10 +701,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Mobile Crisp Bottom Tab Bar (<1024px) */}
+      {/* Mobile Crisp Bottom Tab Bar (<768px) */}
       <nav
         aria-label="Primary Mobile Navigation"
-        className="no-print fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white px-2 py-1.5 shadow-[0_-6px_24px_-8px_rgba(15,23,42,0.08)] lg:hidden pb-safe"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white px-2 py-1.5 shadow-[0_-6px_24px_-8px_rgba(15,23,42,0.08)] md:hidden pb-safe"
       >
         <div className="grid grid-cols-3 items-center gap-1.5">
           {NAV_ITEMS.map((item) => {

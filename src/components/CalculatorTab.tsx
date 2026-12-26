@@ -469,9 +469,9 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
       </section>
 
       {/* Main Executive Overview Grid (Clean Summary — No Long Scrolling Forms) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-12 md:items-start">
         {/* Left Column: Live Rate Visual & Period Loan Summary */}
-        <div className="space-y-5 lg:col-span-7">
+        <div className="space-y-5 md:col-span-7">
           {/* Rate & Payout Snapshot Card */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
@@ -554,7 +554,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
         </div>
 
         {/* Right Column: Live 15-Day Salary Calculation Summary */}
-        <div className="lg:col-span-5 lg:sticky lg:top-20">
+        <div className="md:col-span-5 md:sticky md:top-20">
           <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
             <div className="border-b border-slate-100 pb-4">
               <div className="text-xs font-medium text-slate-500">
@@ -618,7 +618,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                 const selected = slices.find((s) => s.id === activeSlice) || null;
 
                 return (
-                  <div className="mt-4 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-4 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+                  <div className="mt-4 flex flex-col sm:flex-row md:flex-col xl:flex-row items-center gap-4 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
                     <div className="relative h-28 w-28 shrink-0">
                       <svg viewBox="0 0 120 120" shapeRendering="geometricPrecision" className="h-full w-full">
                         <circle
@@ -813,7 +813,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
               </div>
             </div>
 
-            <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
+            <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-1">
               <button
                 type="button"
                 onClick={() => handleSave(false)}

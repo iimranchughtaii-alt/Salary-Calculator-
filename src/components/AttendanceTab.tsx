@@ -481,7 +481,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
       {/* Calendar-Linked Daily In / Out Table */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="hidden lg:grid lg:grid-cols-12 lg:gap-4 border-b border-slate-200 bg-slate-50 px-5 py-3 text-xs font-semibold text-slate-600">
+        <div className="hidden md:grid md:grid-cols-12 md:gap-2 lg:gap-4 border-b border-slate-200 bg-slate-50 px-3.5 lg:px-5 py-3 text-xs font-semibold text-slate-600">
           <div className="col-span-2">Calendar Date</div>
           <div className="col-span-3">Day Status</div>
           <div className="col-span-3">Time In / Out</div>
@@ -511,7 +511,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
               <div
                 id={`day-row-${day.dayNumber}`}
                 key={day.dayNumber}
-                className={`day-row-cv p-4 lg:px-5 lg:py-3.5 transition-colors ${
+                className={`day-row-cv p-4 md:px-3.5 lg:px-5 md:py-3 lg:py-3.5 transition-colors ${
                   selectedPulseDay === day.dayNumber
                     ? 'bg-teal-50/60 ring-1 ring-inset ring-teal-500/30'
                     : cal.isSunday || day.dayType === 'sunday' || day.dayType === 'holiday'
@@ -519,9 +519,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                     : 'bg-white'
                 }`}
               >
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:items-center lg:gap-4">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center md:gap-2 lg:gap-4">
                   {/* Calendar Date + Weekday + Mobile Calc Summary */}
-                  <div className="flex items-center justify-between lg:col-span-2">
+                  <div className="flex items-center justify-between md:col-span-2">
                     <div>
                       <div className="font-mono text-sm font-bold text-slate-900">
                         {cal.shortDate}{' '}
@@ -540,7 +540,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs font-mono lg:hidden tabular-nums">
+                    <div className="flex items-center gap-3 text-xs font-mono md:hidden tabular-nums">
                       {day.dayType === 'absent' || (isDailyWages && isOff) ? (
                         <span className="font-sans font-semibold text-rose-700">
                           Not Paid (0.00h)
@@ -568,7 +568,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   </div>
 
                   {/* Day Type Segmented Control */}
-                  <div className="lg:col-span-3">
+                  <div className="md:col-span-3">
                     <div className="grid grid-cols-5 gap-1 rounded-xl bg-slate-100 p-1">
                       {DAY_TYPES.map((dt) => (
                         <button
@@ -612,9 +612,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   </div>
 
                   {/* In Time & Out Time */}
-                  <div className="grid grid-cols-2 gap-2.5 lg:col-span-3">
+                  <div className="grid grid-cols-2 gap-2.5 md:gap-1.5 lg:gap-2.5 md:col-span-3">
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500 lg:hidden">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">
                         Time In
                       </label>
                       <input
@@ -624,11 +624,11 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                         onChange={(e) =>
                           onUpdateDay(day.dayNumber, { inTime: e.target.value })
                         }
-                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 font-mono text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-teal-700 focus:outline-none"
+                        className="min-h-[44px] md:min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-2.5 md:px-1.5 lg:px-2.5 py-2 font-mono text-sm md:text-xs lg:text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-teal-700 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-slate-500 lg:hidden">
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500 md:hidden">
                         Time Out
                       </label>
                       <input
@@ -638,13 +638,13 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                         onChange={(e) =>
                           onUpdateDay(day.dayNumber, { outTime: e.target.value })
                         }
-                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 font-mono text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-teal-700 focus:outline-none"
+                        className="min-h-[44px] md:min-h-[40px] w-full rounded-xl border border-slate-200 bg-white px-2.5 md:px-1.5 lg:px-2.5 py-2 font-mono text-sm md:text-xs lg:text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:border-teal-700 focus:outline-none"
                       />
                     </div>
                   </div>
 
                   {/* Quick OT Helpers */}
-                  <div className="flex items-center gap-1.5 lg:col-span-2">
+                  <div className="flex items-center gap-1.5 md:gap-1 lg:gap-1.5 md:col-span-2">
                     {[0, 1, 2, 3].map((ot) => (
                       <button
                         key={ot}
@@ -662,7 +662,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   </div>
 
                   {/* Desktop Calc Column */}
-                  <div className="hidden lg:col-span-2 lg:block lg:text-right font-mono tabular-nums">
+                  <div className="hidden md:col-span-2 md:block md:text-right font-mono tabular-nums">
                     {isOff ? (
                       <div className="text-xs">
                         <span className="font-semibold text-slate-900">
