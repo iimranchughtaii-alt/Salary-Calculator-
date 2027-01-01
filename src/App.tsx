@@ -123,6 +123,7 @@ export default function App() {
     deleteSavedSlip,
     upsertLoanHistoryEntry,
     deleteLoanHistoryEntry,
+    replaceLoanSchedule,
     exportBackupJson,
     importBackupJson,
     forceSave,
@@ -538,7 +539,7 @@ export default function App() {
               onSwitchPeriod={switchPeriod}
               onStartNextCycle={handleStartNextCycle}
               onSaveSettings={forceSave}
-              onUpsertLoanHistory={upsertLoanHistoryEntry}
+              onReplaceLoanSchedule={replaceLoanSchedule}
               onExportBackup={exportBackupJson}
               onImportBackup={(json) => {
                 if (!isValidBackupJson(json)) {

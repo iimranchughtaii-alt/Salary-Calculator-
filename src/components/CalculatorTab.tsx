@@ -34,6 +34,7 @@ import {
   buildLoanSummary,
   buildPeriodIdFromMonthHalf,
   formatDeductionDate,
+  parsePeriodIdToMonthHalf,
   previewPastPeriodLoanSchedule,
 } from '../utils/loanLedger';
 import type { DeviceSaveResult } from '../utils/nativeFileHelper';
@@ -61,10 +62,13 @@ interface CalculatorTabProps {
   } | null;
   onStartNextCycle: () => void;
   onSaveSettings: () => boolean;
-  onUpsertLoanHistory?: (entry: {
+  onReplaceLoanSchedule?: (options: {
     periodId: string;
     totalLoan: number;
     loanDeduction: number;
+    advanceDeduction?: number;
+    otherDeduction?: number;
+    persistNow?: boolean;
   }) => void;
   onExportBackup: () => Promise<DeviceSaveResult> | DeviceSaveResult | void;
   onImportBackup: (json: string) => 'imported' | 'pending' | 'invalid';
@@ -94,7 +98,7 @@ const WINDOW_TABS: {
   {
     id: 'loan',
     label: 'Loan & Deductions',
-    subtitle: 'Total loan, current deduction, advance & other deductions',
+    subtitle: 'Loan schedule, installment, advance & other deductions',
     icon: CreditCard,
   },
   {
@@ -118,7 +122,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   onSwitchPeriod,
   onStartNextCycle,
   onSaveSettings,
-  onUpsertLoanHistory,
+  onReplaceLoanSchedule,
   onExportBackup,
   onImportBackup,
   onNotify,
@@ -128,13 +132,14 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [showPasteBackup, setShowPasteBackup] = useState(false);
   const [pastedBackupJson, setPastedBackupJson] = useState('');
-  const [pastLoanMonth, setPastLoanMonth] = useState(() => {
+  const [loanStartMonth, setLoanStartMonth] = useState(() => {
     const meta = getCurrentCalendarPeriodMeta();
     return meta.salaryMonth;
   });
-  const [pastLoanHalf, setPastLoanHalf] = useState<'first' | 'second'>('first');
-  const [pastLoanTotal, setPastLoanTotal] = useState('');
-  const [pastLoanInstallment, setPastLoanInstallment] = useState('');
+  const [loanStartHalf, setLoanStartHalf] = useState<'first' | 'second'>('first');
+  const [loanTotalInput, setLoanTotalInput] = useState('');
+  const [loanInstallmentInput, setLoanInstallmentInput] = useState('');
+  const [loanFormDirty, setLoanFormDirty] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isDailyWages = salaryConfig.employmentType === 'daily_wages';
@@ -176,36 +181,90 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
     salaryConfig.salaryMonth || todayMeta.salaryMonth
   );
 
-  const pastPeriodId = buildPeriodIdFromMonthHalf(pastLoanMonth, pastLoanHalf) || '';
-  const pastSalaryDate = pastPeriodId ? formatDeductionDate(pastPeriodId, pastLoanMonth) : '-';
-  const pastSchedulePreview = useMemo(
+  useEffect(() => {
+    if (activeWindow !== 'loan') return;
+    const earliestHistory =
+      (activeWorkspace.loanHistory || []).length > 0
+        ? activeWorkspace.loanHistory![0]
+        : null;
+    const anchorPeriodId = earliestHistory?.periodId || salaryConfig.periodId || '';
+    const anchorMonth = earliestHistory?.salaryMonth || salaryConfig.salaryMonth;
+    const parsed = parsePeriodIdToMonthHalf(anchorPeriodId, anchorMonth);
+    const meta = getCurrentCalendarPeriodMeta();
+
+    setLoanStartMonth(parsed?.salaryMonth || meta.salaryMonth);
+    setLoanStartHalf(parsed?.half || meta.half);
+    const initialTotal = earliestHistory
+      ? earliestHistory.totalLoan
+      : Math.max(0, salaryConfig.totalLoan || 0);
+    const initialInst = earliestHistory
+      ? earliestHistory.loanDeduction
+      : Math.max(0, salaryConfig.loanDeduction || 0);
+    setLoanTotalInput(initialTotal > 0 ? String(initialTotal) : '');
+    setLoanInstallmentInput(initialInst > 0 ? String(initialInst) : '');
+    setLoanFormDirty(false);
+  }, [activeWindow, employee.id]);
+
+  const loanPeriodId = buildPeriodIdFromMonthHalf(loanStartMonth, loanStartHalf) || '';
+  const loanSalaryDate = loanPeriodId ? formatDeductionDate(loanPeriodId, loanStartMonth) : '-';
+  const loanSchedulePreview = useMemo(
     () =>
       previewPastPeriodLoanSchedule(
-        pastPeriodId,
-        Number(pastLoanTotal) || 0,
-        Number(pastLoanInstallment) || 0
+        loanPeriodId,
+        Number(loanTotalInput) || 0,
+        Number(loanInstallmentInput) || 0
       ),
-    [pastPeriodId, pastLoanTotal, pastLoanInstallment]
+    [loanPeriodId, loanTotalInput, loanInstallmentInput]
   );
 
-  const handleAddPastPeriodLoan = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onUpsertLoanHistory || !pastPeriodId) return;
-    const totalLoan = Math.max(0, Number(pastLoanTotal) || 0);
-    const loanDeduction = Math.max(0, Number(pastLoanInstallment) || 0);
-    if (totalLoan <= 0) return;
+  const applyUnifiedLoan = (persistNow: boolean): boolean => {
+    if (!onReplaceLoanSchedule) return false;
+    const totalLoan = Math.max(0, Number(loanTotalInput) || 0);
+    const loanDeduction = Math.max(0, Number(loanInstallmentInput) || 0);
+    if (totalLoan > 0 && !loanPeriodId) return false;
 
-    onUpsertLoanHistory({
-      periodId: pastPeriodId,
+    onReplaceLoanSchedule({
+      periodId: loanPeriodId,
       totalLoan,
       loanDeduction,
+      advanceDeduction: salaryConfig.advanceDeduction,
+      otherDeduction: salaryConfig.otherDeduction,
+      persistNow,
     });
+    setLoanFormDirty(false);
 
-    const msg = `Past loan added from ${pastSalaryDate}: ${pastSchedulePreview.paidCount} Paid · ${pastSchedulePreview.pendingCount} Pending (ends ${pastSchedulePreview.lastDeductionDate}). Tap Save & Done to keep it.`;
-    setPastLoanTotal('');
-    setPastLoanInstallment('');
+    const msg =
+      totalLoan > 0
+        ? `Loan schedule saved from ${loanSalaryDate}: ${loanSchedulePreview.paidCount} Paid · ${loanSchedulePreview.pendingCount} Pending (ends ${loanSchedulePreview.lastDeductionDate}).`
+        : 'Loan schedule cleared.';
     setBackupMessage(msg);
     onNotify?.(msg);
+    setTimeout(() => setBackupMessage(null), 4000);
+    return true;
+  };
+
+  const handleApplyLoanSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    applyUnifiedLoan(true);
+  };
+
+  const handleClearLoan = () => {
+    if (!onReplaceLoanSchedule) return;
+    setLoanTotalInput('');
+    setLoanInstallmentInput('');
+    setLoanFormDirty(false);
+    onReplaceLoanSchedule({
+      periodId: loanPeriodId,
+      totalLoan: 0,
+      loanDeduction: 0,
+      advanceDeduction: salaryConfig.advanceDeduction,
+      otherDeduction: salaryConfig.otherDeduction,
+      persistNow: true,
+    });
+    const msg = 'Loan schedule cleared.';
+    setBackupMessage(msg);
+    onNotify?.(msg);
+    setTimeout(() => setBackupMessage(null), 3500);
   };
 
   const handleNumberChange = (
@@ -281,20 +340,19 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   };
 
   const handleSave = (closeAfter = false) => {
-    onSaveSettings();
-    const msg = `Saved details for ${employee.name || 'Employee'}.`;
-    setBackupMessage(msg);
-    onNotify?.(msg);
-    setTimeout(() => setBackupMessage(null), 3500);
+    if (activeWindow === 'loan' && onReplaceLoanSchedule && loanFormDirty) {
+      applyUnifiedLoan(true);
+    } else {
+      onSaveSettings();
+      const msg = `Saved details for ${employee.name || 'Employee'}.`;
+      setBackupMessage(msg);
+      onNotify?.(msg);
+      setTimeout(() => setBackupMessage(null), 3500);
+    }
     if (closeAfter) {
       setActiveWindow(null);
     }
   };
-
-  const totalLoanVal = Math.max(0, salaryConfig.totalLoan || 0);
-  const deductionVal = Math.max(0, salaryConfig.loanDeduction || 0);
-  const paidRatio =
-    totalLoanVal > 0 ? Math.min(100, (deductionVal / totalLoanVal) * 100) : 0;
 
   const currentWindowMeta = WINDOW_TABS.find((t) => t.id === activeWindow) || null;
 
@@ -1284,136 +1342,182 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                 </div>
               )}
 
-              {/* WINDOW 3: LOAN & LEDGER */}
+              {/* WINDOW 3: UNIFIED LOAN & DEDUCTIONS */}
               {activeWindow === 'loan' && (
                 <div className="space-y-5">
                   <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
                     <span className="font-semibold text-slate-800">Note:</span> Personal offline salary deduction tracker only — <span className="font-semibold text-slate-800">this is not a loan app</span>.
                   </div>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                        Total Loan Amount (PKR)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={salaryConfig.totalLoan || ''}
-                        onChange={(e) =>
-                          handleNumberChange('totalLoan', e.target.value)
-                        }
-                        placeholder="0"
-                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:bg-white focus:outline-none"
-                      />
+
+                  {/* Single Unified Loan Schedule Setup */}
+                  <form
+                    onSubmit={handleApplyLoanSubmit}
+                    className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3.5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-xs font-bold text-slate-900">
+                          Loan Schedule
+                        </h3>
+                        <p className="text-[11px] text-slate-600">
+                          Builds your full schedule from the start salary date down to 0.00. Installments due up to today are marked <strong>Paid</strong> automatically.
+                        </p>
+                      </div>
+                      <span className="rounded-lg bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-teal-800 border border-teal-200">
+                        Salary Date: {loanSalaryDate}
+                      </span>
                     </div>
 
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                        Loan Deduction This Period (PKR)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={salaryConfig.loanDeduction || ''}
-                        onChange={(e) =>
-                          handleNumberChange('loanDeduction', e.target.value)
-                        }
-                        placeholder="0"
-                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:bg-white focus:outline-none"
-                      />
-                      {totalLoanVal > 0 && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateSalaryConfig({
-                                loanDeduction: Math.round(totalLoanVal / 2),
-                              })
-                            }
-                            className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                          >
-                            50%
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateSalaryConfig({ loanDeduction: totalLoanVal })
-                            }
-                            className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
-                          >
-                            Full Payoff
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateSalaryConfig({ loanDeduction: 0 })}
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-50"
-                          >
-                            Clear
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 space-y-3">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <div className="text-xs font-semibold text-slate-700">
-                            Remaining Loan Balance
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            Total Loan − This Period Deduction (Carries forward as Total
-                            Loan in the next cycle)
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between sm:justify-end gap-3">
-                          <div className="text-left sm:text-right">
-                            <div className="font-mono text-lg font-bold text-slate-900 tabular-nums">
-                              PKR {formatCurrency(summary.remainingLoan)}
-                            </div>
-                            {summary.loanExceedsTotal && (
-                              <div className="text-[11px] font-medium text-amber-700">
-                                Deduction exceeds total loan
-                              </div>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={onStartNextCycle}
-                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 transition-colors whitespace-nowrap shrink-0"
-                          >
-                            <span>Next Cycle</span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="loan-start-month"
+                          className="mb-1 block text-[11px] font-medium text-slate-700"
+                        >
+                          Start Month
+                        </label>
+                        <input
+                          id="loan-start-month"
+                          type="month"
+                          required
+                          value={loanStartMonth}
+                          onChange={(e) => {
+                            setLoanStartMonth(e.target.value);
+                            setLoanFormDirty(true);
+                          }}
+                          className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+                        />
                       </div>
 
-                      <div className="border-t border-slate-200/80 pt-2.5">
-                        <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 tabular-nums mb-1.5">
+                      <div>
+                        <label
+                          htmlFor="loan-start-half"
+                          className="mb-1 block text-[11px] font-medium text-slate-700"
+                        >
+                          Salary Period
+                        </label>
+                        <select
+                          id="loan-start-half"
+                          value={loanStartHalf}
+                          onChange={(e) => {
+                            setLoanStartHalf(
+                              e.target.value === 'second' ? 'second' : 'first'
+                            );
+                            setLoanFormDirty(true);
+                          }}
+                          className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-teal-700 focus:outline-none"
+                        >
+                          <option value="first">01–15 (Salary on 22nd)</option>
+                          <option value="second">16–30/31 (Salary on 7th next month)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="loan-total-amount"
+                          className="mb-1 block text-[11px] font-medium text-slate-700"
+                        >
+                          Total Loan Amount (PKR)
+                        </label>
+                        <input
+                          id="loan-total-amount"
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={loanTotalInput}
+                          onChange={(e) => {
+                            setLoanTotalInput(e.target.value);
+                            setLoanFormDirty(true);
+                          }}
+                          placeholder="55000"
+                          className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="loan-installment-amount"
+                          className="mb-1 block text-[11px] font-medium text-slate-700"
+                        >
+                          Installment / Deduction (PKR)
+                        </label>
+                        <input
+                          id="loan-installment-amount"
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={loanInstallmentInput}
+                          onChange={(e) => {
+                            setLoanInstallmentInput(e.target.value);
+                            setLoanFormDirty(true);
+                          }}
+                          placeholder="3000"
+                          className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {loanSchedulePreview.totalInstallments > 0 && (
+                      <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[11px] font-mono text-slate-700 space-y-1 tabular-nums">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
                           <span>
-                            Paid This Cycle:{' '}
-                            <strong className="text-teal-700">
-                              {paidRatio.toFixed(0)}%
-                            </strong>{' '}
-                            (PKR {formatCurrency(deductionVal)})
-                          </span>
-                          <span>
-                            Carry Forward:{' '}
                             <strong className="text-slate-900">
-                              PKR {formatCurrency(summary.remainingLoan)}
+                              {loanSchedulePreview.totalInstallments}
+                            </strong>{' '}
+                            installments ({loanSalaryDate} → {loanSchedulePreview.lastDeductionDate})
+                          </span>
+                          <span className="text-slate-500">
+                            Period: {loanPeriodId}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="font-semibold text-emerald-700">
+                            {loanSchedulePreview.paidCount} Paid
+                          </span>
+                          {' · '}
+                          <span className="font-semibold text-amber-700">
+                            {loanSchedulePreview.pendingCount} Pending
+                          </span>
+                          {' · '}
+                          <span>
+                            Remaining:{' '}
+                            <strong className="text-slate-900">
+                              PKR {formatCurrency(loanSchedulePreview.remainingBalance)}
                             </strong>
                           </span>
                         </div>
-                        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
-                          <div
-                            style={{ width: `${paidRatio}%` }}
-                            className="bg-teal-600 transition-all duration-300"
-                          />
-                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] text-slate-500">
+                        View full ledger in PaySlip tab
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {(loanLedger.openingTotalLoan > 0 ||
+                          Number(loanTotalInput) > 0) && (
+                          <button
+                            type="button"
+                            onClick={handleClearLoan}
+                            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Clear</span>
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+                        >
+                          <Save className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Save Loan</span>
+                        </button>
                       </div>
                     </div>
+                  </form>
 
+                  {/* Non-Loan Deductions */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <label className="mb-1.5 block text-xs font-medium text-slate-700">
                         Advance Deduction (PKR)
@@ -1448,135 +1552,6 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       />
                     </div>
                   </div>
-
-                  {/* Add Past Period Loan (auto-builds schedule from salary date & marks due <= today as Paid) */}
-                  {onUpsertLoanHistory && (
-                    <form
-                      onSubmit={handleAddPastPeriodLoan}
-                      className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <h3 className="text-xs font-bold text-slate-900">
-                            Add Past Period Loan
-                          </h3>
-                          <p className="text-[11px] text-slate-600">
-                            Starts schedule from that period&apos;s salary date and marks all installments up to today as <strong>Paid</strong>.
-                          </p>
-                        </div>
-                        <span className="rounded-lg bg-white px-2 py-1 font-mono text-[11px] font-semibold text-teal-800 border border-teal-200">
-                          Salary Date: {pastSalaryDate}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div>
-                          <label
-                            htmlFor="past-loan-month"
-                            className="mb-1 block text-[11px] font-medium text-slate-700"
-                          >
-                            Start Month
-                          </label>
-                          <input
-                            id="past-loan-month"
-                            type="month"
-                            required
-                            value={pastLoanMonth}
-                            onChange={(e) => setPastLoanMonth(e.target.value)}
-                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="past-loan-half"
-                            className="mb-1 block text-[11px] font-medium text-slate-700"
-                          >
-                            Salary Period
-                          </label>
-                          <select
-                            id="past-loan-half"
-                            value={pastLoanHalf}
-                            onChange={(e) =>
-                              setPastLoanHalf(e.target.value === 'second' ? 'second' : 'first')
-                            }
-                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-teal-700 focus:outline-none"
-                          >
-                            <option value="first">01–15 (Salary on 22nd)</option>
-                            <option value="second">16–30/31 (Salary on 7th next month)</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="past-loan-total"
-                            className="mb-1 block text-[11px] font-medium text-slate-700"
-                          >
-                            Total Loan Amount (PKR)
-                          </label>
-                          <input
-                            id="past-loan-total"
-                            type="number"
-                            min={1}
-                            step="any"
-                            required
-                            value={pastLoanTotal}
-                            onChange={(e) => setPastLoanTotal(e.target.value)}
-                            placeholder="40000"
-                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label
-                            htmlFor="past-loan-installment"
-                            className="mb-1 block text-[11px] font-medium text-slate-700"
-                          >
-                            Installment / Deduction (PKR)
-                          </label>
-                          <input
-                            id="past-loan-installment"
-                            type="number"
-                            min={0}
-                            step="any"
-                            required
-                            value={pastLoanInstallment}
-                            onChange={(e) => setPastLoanInstallment(e.target.value)}
-                            placeholder="3000"
-                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      {pastSchedulePreview.totalInstallments > 0 && (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-mono text-slate-700 space-y-0.5 tabular-nums">
-                          <div>
-                            <strong className="text-slate-900">{pastSchedulePreview.totalInstallments}</strong> installments ({pastSalaryDate} → {pastSchedulePreview.lastDeductionDate})
-                          </div>
-                          <div>
-                            <span className="font-semibold text-emerald-700">{pastSchedulePreview.paidCount} Paid</span>
-                            {' · '}
-                            <span className="font-semibold text-amber-700">{pastSchedulePreview.pendingCount} Pending</span>
-                            {' · '}
-                            <span>Remaining: PKR {formatCurrency(pastSchedulePreview.remainingBalance)}</span>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        <span className="font-mono text-[10px] text-slate-500">
-                          Period: {pastPeriodId || '-'} · View full ledger in PaySlip tab
-                        </span>
-                        <button
-                          type="submit"
-                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
-                        >
-                          <Plus className="h-3.5 w-3.5 text-emerald-400" />
-                          <span>Add Past Period Loan</span>
-                        </button>
-                      </div>
-                    </form>
-                  )}
                 </div>
               )}
 

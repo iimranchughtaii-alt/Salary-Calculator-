@@ -124,6 +124,87 @@ export function buildPeriodIdFromMonthHalf(
   return `16-${pad2(lastDay)}-${pad2(month)}-${year}`;
 }
 
+export function parsePeriodIdToMonthHalf(
+  periodId: string,
+  fallbackMonth?: string
+): { salaryMonth: string; half: 'first' | 'second' } | null {
+  const clean = periodId.trim();
+  const match = clean.match(/^(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{4})$/);
+  if (match) {
+    const startDay = Number(match[1]);
+    const month = Number(match[3]);
+    const year = Number(match[4]);
+    if (year >= 1900 && month >= 1 && month <= 12) {
+      return {
+        salaryMonth: `${year}-${pad2(month)}`,
+        half: startDay >= 16 ? 'second' : 'first',
+      };
+    }
+  }
+  if (fallbackMonth && /^\d{4}-\d{2}$/.test(fallbackMonth.trim())) {
+    return {
+      salaryMonth: fallbackMonth.trim(),
+      half: clean.startsWith('16') ? 'second' : 'first',
+    };
+  }
+  return null;
+}
+
+export function generateLoanScheduleEntries(
+  startPeriodId: string,
+  totalLoan: number,
+  installmentAmount: number,
+  recordedAt: string = new Date().toISOString()
+): LoanHistoryEntry[] {
+  const cleanPeriod = startPeriodId.trim();
+  const cleanTotal = round2(Math.max(0, Number(totalLoan) || 0));
+  const cleanInst = round2(Math.max(0, Number(installmentAmount) || 0));
+  if (!cleanPeriod || cleanTotal <= 0) return [];
+
+  const startMeta = parsePeriodIdToMonthHalf(cleanPeriod);
+  let cursorPeriodId = cleanPeriod;
+  let cursorMonth = startMeta?.salaryMonth;
+
+  if (cleanInst <= 0) {
+    return [
+      {
+        periodId: cursorPeriodId,
+        salaryMonth: cursorMonth,
+        totalLoan: cleanTotal,
+        loanDeduction: 0,
+        remainingLoan: cleanTotal,
+        recordedAt,
+        source: 'manual',
+      },
+    ];
+  }
+
+  const entries: LoanHistoryEntry[] = [];
+  let rem = cleanTotal;
+
+  while (rem > 0 && entries.length < MAX_PROJECTED_INSTALLMENTS) {
+    const ded = computeInstallmentDeduction(rem, cleanInst);
+    const nextRem = round2(Math.max(0, rem - ded));
+    entries.push({
+      periodId: cursorPeriodId,
+      salaryMonth: cursorMonth,
+      totalLoan: rem,
+      loanDeduction: ded,
+      remainingLoan: nextRem,
+      recordedAt,
+      source: 'manual',
+    });
+    rem = nextRem;
+    if (rem <= 0) break;
+    const nextPeriod = getNextPeriodId(cursorPeriodId, cursorMonth);
+    if (!nextPeriod) break;
+    cursorPeriodId = nextPeriod.periodId;
+    cursorMonth = nextPeriod.salaryMonth;
+  }
+
+  return entries;
+}
+
 function computeInstallmentDeduction(rem: number, installmentAmount: number): number {
   const leftoverAfter = round2(rem - installmentAmount);
   return rem <= installmentAmount || (leftoverAfter > 0 && leftoverAfter < installmentAmount)
@@ -321,61 +402,69 @@ export function buildLoanSummary(
   const byPeriod = new Map<string, LoanSummaryRow>();
   const empId = workspace.employee.id;
 
-  // 1. Seed from savedSlips for this employee (oldest first so newer overwrite if duplicated)
-  const matchingSlips = savedSlips
-    .filter((s) => s.employee.id === empId)
-    .slice()
-    .reverse();
+  const hasManualLoanPlan = (workspace.loanHistory || []).some(
+    (item) => item.source === 'manual'
+  );
 
-  for (const slip of matchingSlips) {
-    const periodKey = (slip.salaryConfig.periodId || '').trim();
-    if (!periodKey) continue;
-    const totalLoan = round2(Math.max(0, Number(slip.salaryConfig.totalLoan) || 0));
-    const loanDeduction = round2(Math.max(0, Number(slip.salaryConfig.loanDeduction) || 0));
-    if (totalLoan <= 0 && loanDeduction <= 0) continue;
+  // When no unified manual loan plan is active, seed from savedSlips & periodRecords as before.
+  // When a manual loan plan exists, skip old stale slip/period snapshots so they never break the schedule.
+  if (!hasManualLoanPlan) {
+    // 1. Seed from savedSlips for this employee (oldest first so newer overwrite if duplicated)
+    const matchingSlips = savedSlips
+      .filter((s) => s.employee.id === empId)
+      .slice()
+      .reverse();
 
-    const deductionDate = formatDeductionDate(periodKey, slip.salaryConfig.salaryMonth);
-    byPeriod.set(periodKey, {
-      periodId: periodKey,
-      salaryMonth: slip.salaryConfig.salaryMonth,
-      totalLoan,
-      loanDeduction,
-      remainingLoan: round2(Math.max(0, totalLoan - loanDeduction)),
-      recordedAt: slip.savedAt,
-      source: 'slip',
-      isCurrent: false,
-      isProjected: false,
-      status: resolveInstallmentStatus(loanDeduction, deductionDate, todayIso),
-      deductionDate,
-    });
+    for (const slip of matchingSlips) {
+      const periodKey = (slip.salaryConfig.periodId || '').trim();
+      if (!periodKey) continue;
+      const totalLoan = round2(Math.max(0, Number(slip.salaryConfig.totalLoan) || 0));
+      const loanDeduction = round2(Math.max(0, Number(slip.salaryConfig.loanDeduction) || 0));
+      if (totalLoan <= 0 && loanDeduction <= 0) continue;
+
+      const deductionDate = formatDeductionDate(periodKey, slip.salaryConfig.salaryMonth);
+      byPeriod.set(periodKey, {
+        periodId: periodKey,
+        salaryMonth: slip.salaryConfig.salaryMonth,
+        totalLoan,
+        loanDeduction,
+        remainingLoan: round2(Math.max(0, totalLoan - loanDeduction)),
+        recordedAt: slip.savedAt,
+        source: 'slip',
+        isCurrent: false,
+        isProjected: false,
+        status: resolveInstallmentStatus(loanDeduction, deductionDate, todayIso),
+        deductionDate,
+      });
+    }
+
+    // 1b. Overlay saved periodRecords snapshots so closed cycles with loan data are always included
+    for (const snap of Object.values(workspace.periodRecords || {})) {
+      const periodKey = (snap.periodId || snap.salaryConfig?.periodId || '').trim();
+      if (!periodKey || !snap.salaryConfig) continue;
+      const totalLoan = round2(Math.max(0, Number(snap.salaryConfig.totalLoan) || 0));
+      const loanDeduction = round2(Math.max(0, Number(snap.salaryConfig.loanDeduction) || 0));
+      if (totalLoan <= 0 && loanDeduction <= 0) continue;
+
+      const salaryMonth = snap.salaryMonth || snap.salaryConfig.salaryMonth;
+      const deductionDate = formatDeductionDate(periodKey, salaryMonth);
+      byPeriod.set(periodKey, {
+        periodId: periodKey,
+        salaryMonth,
+        totalLoan,
+        loanDeduction,
+        remainingLoan: round2(Math.max(0, totalLoan - loanDeduction)),
+        recordedAt: snap.savedAt || workspace.updatedAt || new Date().toISOString(),
+        source: 'saved',
+        isCurrent: false,
+        isProjected: false,
+        status: resolveInstallmentStatus(loanDeduction, deductionDate, todayIso),
+        deductionDate,
+      });
+    }
   }
 
-  // 1b. Overlay saved periodRecords snapshots so closed cycles with loan data are always included
-  for (const snap of Object.values(workspace.periodRecords || {})) {
-    const periodKey = (snap.periodId || snap.salaryConfig?.periodId || '').trim();
-    if (!periodKey || !snap.salaryConfig) continue;
-    const totalLoan = round2(Math.max(0, Number(snap.salaryConfig.totalLoan) || 0));
-    const loanDeduction = round2(Math.max(0, Number(snap.salaryConfig.loanDeduction) || 0));
-    if (totalLoan <= 0 && loanDeduction <= 0) continue;
-
-    const salaryMonth = snap.salaryMonth || snap.salaryConfig.salaryMonth;
-    const deductionDate = formatDeductionDate(periodKey, salaryMonth);
-    byPeriod.set(periodKey, {
-      periodId: periodKey,
-      salaryMonth,
-      totalLoan,
-      loanDeduction,
-      remainingLoan: round2(Math.max(0, totalLoan - loanDeduction)),
-      recordedAt: snap.savedAt || workspace.updatedAt || new Date().toISOString(),
-      source: 'saved',
-      isCurrent: false,
-      isProjected: false,
-      status: resolveInstallmentStatus(loanDeduction, deductionDate, todayIso),
-      deductionDate,
-    });
-  }
-
-  // 2. Overlay persisted workspace loanHistory entries (more authoritative than slip/period snapshots)
+  // 2. Overlay persisted workspace loanHistory entries (authoritative schedule)
   for (const item of workspace.loanHistory || []) {
     const periodKey = (item.periodId || '').trim();
     if (!periodKey) continue;
@@ -395,15 +484,22 @@ export function buildLoanSummary(
     });
   }
 
-  // 3. Overlay current active workspace period live state
+  // 3. Mark current active workspace period; only overlay raw salaryConfig when no manual plan owns the schedule
   const currentPeriodKey = (workspace.salaryConfig.periodId || '').trim();
   const currentTotalLoan = round2(Math.max(0, Number(workspace.salaryConfig.totalLoan) || 0));
   const currentDeduction = round2(Math.max(0, Number(workspace.salaryConfig.loanDeduction) || 0));
   const currentRemaining = round2(Math.max(0, currentTotalLoan - currentDeduction));
 
-  if (currentPeriodKey && (currentTotalLoan > 0 || currentDeduction > 0 || byPeriod.has(currentPeriodKey))) {
+  if (currentPeriodKey) {
     const existing = byPeriod.get(currentPeriodKey);
-    if (currentTotalLoan > 0 || currentDeduction > 0) {
+    if (hasManualLoanPlan) {
+      if (existing) {
+        byPeriod.set(currentPeriodKey, {
+          ...existing,
+          isCurrent: true,
+        });
+      }
+    } else if (currentTotalLoan > 0 || currentDeduction > 0) {
       const deductionDate = formatDeductionDate(
         currentPeriodKey,
         workspace.salaryConfig.salaryMonth
