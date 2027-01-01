@@ -48,23 +48,26 @@ export async function buildLoanLedgerJpg(
   const margin = 56;
   const contentW = width - margin * 2; // 1368
 
+  const scheduleRows = ledger.scheduleRows.length > 0 ? ledger.scheduleRows : ledger.rows;
   const rowH = 44;
-  const visibleRows = Math.max(1, ledger.rows.length);
+  const visibleRows = Math.max(1, scheduleRows.length);
   const tableBlockH = 46 + visibleRows * rowH + 48; // header + rows + total footer
   const height = Math.max(920, 620 + tableBlockH + 170);
+  const effectiveScale =
+    height * HD_SCALE > 4096 ? Math.max(1, 4096 / height) : HD_SCALE;
 
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready.catch(() => undefined);
   }
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width * HD_SCALE);
-  canvas.height = Math.round(height * HD_SCALE);
+  canvas.width = Math.round(width * effectiveScale);
+  canvas.height = Math.round(height * effectiveScale);
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable');
   }
-  ctx.scale(HD_SCALE, HD_SCALE);
+  ctx.scale(effectiveScale, effectiveScale);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
@@ -147,13 +150,13 @@ export async function buildLoanLedgerJpg(
     `700 20px ${sans}`
   );
   drawUnderlinedPair(
-    'Periods:',
-    `${ledger.totalPeriodsCount} Period${ledger.totalPeriodsCount === 1 ? '' : 's'}`,
+    'Installments:',
+    `${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid · ${ledger.pendingInstallmentsCount} Pending)`,
     rightLblX,
     rightValX,
     width - margin,
     y,
-    `700 20px ${mono}`
+    `700 18px ${mono}`
   );
 
   y += 44;
@@ -253,7 +256,7 @@ export async function buildLoanLedgerJpg(
       valColor: '#020617',
     },
     {
-      label: `TOTAL DEDUCTED (${ledger.deductionPeriodsCount} PERIODS)`,
+      label: `TOTAL DEDUCTED (${ledger.paidInstallmentsCount} PAID)`,
       value: `- PKR ${formatCurrency(ledger.totalDeductedAllPeriods)}`,
       bg: '#FFF1F2',
       border: '#FDA4AF',
@@ -292,19 +295,19 @@ export async function buildLoanLedgerJpg(
   y += boxH + 34;
   const colWidths = [
     70, // #
-    310, // Period ID
+    310, // Deduction Date
     180, // Status
-    268, // Period Loan
-    268, // Deducted
+    268, // Loan Balance
+    268, // Installment
     contentW - (70 + 310 + 180 + 268 + 268), // Remaining Loan (272)
   ];
   const headers = [
     '#',
-    'Period ID',
+    'Deduction Date',
     'Status',
-    'Period Loan (PKR)',
-    'Deducted (PKR)',
-    'Remaining Loan (PKR)',
+    'Loan Balance (PKR)',
+    'Installment (PKR)',
+    'Remaining (PKR)',
   ];
 
   // Table Header
@@ -335,7 +338,7 @@ export async function buildLoanLedgerJpg(
 
   y += headerH;
 
-  if (ledger.rows.length === 0) {
+  if (scheduleRows.length === 0) {
     ctx.fillStyle = '#F8FAFC';
     ctx.fillRect(margin, y, contentW, rowH);
     ctx.strokeStyle = '#334155';
@@ -352,9 +355,14 @@ export async function buildLoanLedgerJpg(
     );
     y += rowH;
   } else {
-    ledger.rows.forEach((row, rIdx) => {
+    scheduleRows.forEach((row, rIdx) => {
+      const isPaid = row.status === 'paid';
       ctx.fillStyle = row.isCurrent
         ? '#F0FDFA'
+        : row.remainingLoan === 0
+        ? '#ECFDF5'
+        : row.isProjected
+        ? '#FFFBEB'
         : rIdx % 2 === 1
         ? '#F8FAFC'
         : '#FFFFFF';
@@ -368,13 +376,7 @@ export async function buildLoanLedgerJpg(
         colX += w;
       });
 
-      const statusLabel = row.isCurrent
-        ? 'Current'
-        : row.source === 'manual'
-        ? 'Manual'
-        : row.source === 'slip'
-        ? 'Slip'
-        : 'Saved';
+      const statusLabel = isPaid ? 'PAID' : 'PENDING';
 
       colX = margin;
       // #
@@ -384,29 +386,35 @@ export async function buildLoanLedgerJpg(
       ctx.fillText(String(rIdx + 1), colX + colWidths[0] / 2, y + 29);
       colX += colWidths[0];
 
-      // Period ID
+      // Deduction Date (07-MM-YYYY / 22-MM-YYYY) + short period label
       ctx.fillStyle = '#020617';
       ctx.textAlign = 'left';
       ctx.font = `700 19px ${mono}`;
-      drawTruncatedText(ctx, row.periodId, colX + 14, y + 29, colWidths[1] - 24);
+      drawTruncatedText(
+        ctx,
+        `${row.deductionDate}${row.isCurrent ? ' *' : ''}`,
+        colX + 14,
+        y + 29,
+        colWidths[1] - 24
+      );
       colX += colWidths[1];
 
-      // Status
-      ctx.fillStyle = row.isCurrent ? '#0F766E' : '#475569';
+      // Status (PAID / PENDING)
+      ctx.fillStyle = isPaid ? '#047857' : '#B45309';
       ctx.textAlign = 'center';
-      ctx.font = `600 17px ${sans}`;
+      ctx.font = `700 17px ${sans}`;
       ctx.fillText(statusLabel, colX + colWidths[2] / 2, y + 29);
       colX += colWidths[2];
 
-      // Period Loan
+      // Loan Balance
       ctx.fillStyle = '#0F172A';
       ctx.textAlign = 'right';
       ctx.font = `500 19px ${mono}`;
       ctx.fillText(formatCurrency(row.totalLoan), colX + colWidths[3] - 14, y + 29);
       colX += colWidths[3];
 
-      // Deducted
-      ctx.fillStyle = '#BE123C';
+      // Installment / Deducted
+      ctx.fillStyle = isPaid ? '#BE123C' : '#B45309';
       ctx.font = `700 19px ${mono}`;
       ctx.fillText(
         `- ${formatCurrency(row.loanDeduction)}`,
@@ -416,7 +424,7 @@ export async function buildLoanLedgerJpg(
       colX += colWidths[4];
 
       // Remaining Loan
-      ctx.fillStyle = '#020617';
+      ctx.fillStyle = row.remainingLoan === 0 ? '#047857' : '#020617';
       ctx.font = `700 19px ${mono}`;
       ctx.fillText(
         formatCurrency(row.remainingLoan),
@@ -440,7 +448,7 @@ export async function buildLoanLedgerJpg(
   ctx.fillStyle = '#020617';
   ctx.font = `700 19px ${sans}`;
   ctx.fillText(
-    `Total (${ledger.totalPeriodsCount} Period${ledger.totalPeriodsCount === 1 ? '' : 's'})`,
+    `Total: ${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid · ${ledger.pendingInstallmentsCount} Pending)`,
     margin + 16,
     y + 31
   );
@@ -568,29 +576,6 @@ export async function shareLoanLedgerJpg(
   };
 }
 
-const SHORT_MONTHS = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-
-function formatLedgerMonthLabel(periodId: string, salaryMonth?: string): string {
-  if (salaryMonth && /^\d{4}-\d{2}$/.test(salaryMonth.trim())) {
-    const [yStr, mStr] = salaryMonth.trim().split('-');
-    const mIdx = Number(mStr) - 1;
-    if (mIdx >= 0 && mIdx < 12) {
-      return `${SHORT_MONTHS[mIdx]} ${yStr}`;
-    }
-  }
-  const match = periodId.trim().match(/^\d{1,2}-\d{1,2}-(\d{1,2})-(\d{4})$/);
-  if (match) {
-    const mIdx = Number(match[1]) - 1;
-    if (mIdx >= 0 && mIdx < 12) {
-      return `${SHORT_MONTHS[mIdx]} ${match[2]}`;
-    }
-  }
-  return '-';
-}
-
 export function buildLoanLedgerPdf(
   employee: EmployeeDetails,
   ledger: LoanLedgerSummary
@@ -608,12 +593,13 @@ export function buildLoanLedgerPdf(
   const printTimestamp = formatNowTimestamp();
   let y = 14;
 
-  // Statement date span from chronological rows
+  // Statement date span from complete schedule (full loan -> zero)
+  const scheduleRows = ledger.scheduleRows.length > 0 ? ledger.scheduleRows : ledger.rows;
   const statementSpan =
-    ledger.rows.length > 1
-      ? `${ledger.rows[0].periodId} - ${ledger.rows[ledger.rows.length - 1].periodId}`
-      : ledger.rows.length === 1
-      ? ledger.rows[0].periodId
+    scheduleRows.length > 1
+      ? `${scheduleRows[0].deductionDate} - ${scheduleRows[scheduleRows.length - 1].deductionDate}`
+      : scheduleRows.length === 1
+      ? scheduleRows[0].deductionDate
       : 'No Periods Recorded';
 
   // Top Header (Page 1)
@@ -737,7 +723,7 @@ export function buildLoanLedgerPdf(
       text: [15, 23, 42],
     },
     {
-      label: `TOTAL DEDUCTED (${ledger.deductionPeriodsCount} PERIODS)`,
+      label: `TOTAL DEDUCTED (${ledger.paidInstallmentsCount} PAID)`,
       value: `- PKR ${formatCurrency(ledger.totalDeductedAllPeriods)}`,
       fill: [255, 241, 242],
       border: [253, 164, 175],
@@ -771,14 +757,14 @@ export function buildLoanLedgerPdf(
 
   // Statement Table Columns (Sum = 186mm)
   y += boxH + 6;
-  const colW = [10, 36, 24, 26, 30, 30, 30];
+  const colW = [10, 32, 28, 26, 30, 30, 30];
   const headers = [
     '#',
+    'Deduction Date',
     'Period ID',
-    'Month',
-    'Source / Status',
-    'Period Loan (PKR)',
-    'Deducted (PKR)',
+    'Status',
+    'Loan Balance (PKR)',
+    'Installment (PKR)',
     'Remaining (PKR)',
   ];
   const headerH = 7.2;
@@ -829,7 +815,7 @@ export function buildLoanLedgerPdf(
 
   y = drawTableHeader(y);
 
-  if (ledger.rows.length === 0) {
+  if (scheduleRows.length === 0) {
     doc.setDrawColor(51, 65, 85);
     doc.setLineWidth(0.25);
     doc.rect(margin, y, contentWidth, rowH);
@@ -841,15 +827,20 @@ export function buildLoanLedgerPdf(
     });
     y += rowH;
   } else {
-    ledger.rows.forEach((row, idx) => {
+    scheduleRows.forEach((row, idx) => {
       if (y + rowH > pageHeight - 24) {
         doc.addPage();
         y = drawContinuationHeader();
         y = drawTableHeader(y);
       }
 
+      const isPaid = row.status === 'paid';
       if (row.isCurrent) {
         doc.setFillColor(240, 253, 250);
+      } else if (row.remainingLoan === 0) {
+        doc.setFillColor(236, 253, 245);
+      } else if (row.isProjected) {
+        doc.setFillColor(255, 251, 235);
       } else if (idx % 2 === 1) {
         doc.setFillColor(248, 250, 252);
       } else {
@@ -865,34 +856,39 @@ export function buildLoanLedgerPdf(
         cx += w;
       });
 
-      const statusLabel = row.isCurrent
-        ? 'Current'
-        : row.source === 'manual'
-        ? 'Manual'
-        : row.source === 'slip'
-        ? 'Slip'
-        : 'Saved';
-      const monthLabel = formatLedgerMonthLabel(row.periodId, row.salaryMonth);
+      const statusLabel = isPaid ? 'PAID' : 'PENDING';
 
       cx = margin;
       doc.setFont('courier', 'normal');
-      doc.setFontSize(7.7);
+      doc.setFontSize(7.6);
       doc.setTextColor(71, 85, 105);
       doc.text(String(idx + 1), colXCenter(cx, colW[0]), y + 4.4, { align: 'center' });
       cx += colW[0];
 
       doc.setFont('courier', 'bold');
       doc.setTextColor(15, 23, 42);
-      doc.text(row.periodId.slice(0, 18), cx + 2, y + 4.4);
+      doc.text(
+        `${row.deductionDate}${row.isCurrent ? ' *' : ''}`,
+        cx + 2,
+        y + 4.4
+      );
       cx += colW[1];
 
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(51, 65, 85);
-      doc.text(monthLabel, colXCenter(cx, colW[2]), y + 4.4, { align: 'center' });
+      doc.setFont('courier', 'normal');
+      doc.setFontSize(6.9);
+      doc.setTextColor(71, 85, 105);
+      doc.text(row.periodId.slice(0, 14), colXCenter(cx, colW[2]), y + 4.4, {
+        align: 'center',
+      });
+      doc.setFontSize(7.6);
       cx += colW[2];
 
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(row.isCurrent ? 15 : 71, row.isCurrent ? 118 : 85, row.isCurrent ? 110 : 105);
+      if (isPaid) {
+        doc.setTextColor(4, 120, 87);
+      } else {
+        doc.setTextColor(180, 83, 9);
+      }
       doc.text(statusLabel, colXCenter(cx, colW[3]), y + 4.4, { align: 'center' });
       cx += colW[3];
 
@@ -902,13 +898,21 @@ export function buildLoanLedgerPdf(
       cx += colW[4];
 
       doc.setFont('courier', 'bold');
-      doc.setTextColor(190, 18, 60);
+      if (isPaid) {
+        doc.setTextColor(190, 18, 60);
+      } else {
+        doc.setTextColor(180, 83, 9);
+      }
       doc.text(`- ${formatCurrency(row.loanDeduction)}`, cx + colW[5] - 2, y + 4.4, {
         align: 'right',
       });
       cx += colW[5];
 
-      doc.setTextColor(15, 23, 42);
+      if (row.remainingLoan === 0) {
+        doc.setTextColor(4, 120, 87);
+      } else {
+        doc.setTextColor(15, 23, 42);
+      }
       doc.text(formatCurrency(row.remainingLoan), cx + colW[6] - 2, y + 4.4, { align: 'right' });
 
       y += rowH;
@@ -931,7 +935,7 @@ export function buildLoanLedgerPdf(
   doc.setFontSize(8.1);
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `Total (${ledger.totalPeriodsCount} Period${ledger.totalPeriodsCount === 1 ? '' : 's'})`,
+    `Total: ${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid · ${ledger.pendingInstallmentsCount} Pending)`,
     margin + 2.5,
     y + 5.1
   );

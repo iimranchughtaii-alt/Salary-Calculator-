@@ -177,11 +177,13 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
               Loan Deduction Summary
             </h3>
             <p className="text-xs text-slate-500">
-              Personal salary deduction ledger &amp; live remaining balance ·{' '}
+              Full installment schedule (Paid &amp; Pending) ·{' '}
               <span className="font-mono font-medium text-slate-700">
-                {ledger.totalPeriodsCount} Period{ledger.totalPeriodsCount === 1 ? '' : 's'}
+                {ledger.totalInstallmentsCount} Installment{ledger.totalInstallmentsCount === 1 ? '' : 's'}
               </span>{' '}
-              · This is not a loan app
+              (<span className="font-semibold text-emerald-700">{ledger.paidInstallmentsCount} Paid</span>
+              {' · '}
+              <span className="font-semibold text-amber-700">{ledger.pendingInstallmentsCount} Pending</span>)
             </p>
           </div>
         </div>
@@ -341,7 +343,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
 
         <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 px-4 py-3">
           <div className="text-[11px] font-medium text-rose-800">
-            Total Deducted ({ledger.deductionPeriodsCount} Periods)
+            Total Deducted ({ledger.paidInstallmentsCount} Paid)
           </div>
           <div className="mt-0.5 font-mono text-base font-bold text-rose-700 tabular-nums">
             - PKR {formatCurrency(ledger.totalDeductedAllPeriods)}
@@ -445,38 +447,68 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
         </form>
       )}
 
-      {/* Period-by-Period History List / Table */}
-      {ledger.rows.length === 0 ? (
+      {/* Full Installment Schedule List / Table (Full Loan -> 0.00) */}
+      {ledger.scheduleRows.length === 0 ? (
         <div className="rounded-xl bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
-          No loan deduction records yet. Enter Total Loan and Loan Deduction, then save or start the next cycle to track deductions and remaining balance by period here.
+          No loan deduction records yet. Enter Total Loan and Loan Deduction, then save or start the next cycle to track all installments from full loan down to zero.
         </div>
       ) : (
         <>
-          {/* Mobile Stacked Period Ledger (<640px) */}
+          {/* Mobile Stacked Installment Schedule (<640px) */}
           <div className="divide-y divide-slate-100 sm:hidden">
-            {ledger.rows.map((row) => {
+            {ledger.scheduleRows.map((row, idx) => {
+              const isPaid = row.status === 'paid';
               const canDelete =
                 allowManage &&
+                !row.isProjected &&
                 !row.isCurrent &&
                 Boolean(onDeletePeriod) &&
                 persistedPeriodSet.has(row.periodId.trim());
               return (
-                <div key={row.periodId} className="py-3 space-y-1.5">
+                <div
+                  key={`${row.periodId}-${row.isProjected ? 'p' : 'a'}`}
+                  className={`py-3 space-y-1.5 ${
+                    row.isCurrent
+                      ? 'bg-teal-50/40 -mx-2 px-2 rounded-lg'
+                      : row.isProjected
+                      ? 'opacity-90'
+                      : ''
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[11px] font-semibold text-slate-400">
+                          #{idx + 1}
+                        </span>
                         <span className="font-mono text-xs font-bold text-slate-900">
-                          {row.periodId}
+                          {row.deductionDate}
+                        </span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                            isPaid
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {isPaid ? 'Paid' : 'Pending'}
                         </span>
                         {row.isCurrent && (
-                          <span className="text-[11px] font-semibold text-teal-700">
+                          <span className="text-[10px] font-semibold text-teal-700">
                             · Current
                           </span>
                         )}
                       </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                        Period: {row.periodId}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`font-mono text-xs font-bold tabular-nums ${
+                          row.remainingLoan === 0 ? 'text-emerald-700' : 'text-slate-900'
+                        }`}
+                      >
                         Rem: {formatCurrency(row.remainingLoan)}
                       </span>
                       {canDelete && (
@@ -493,8 +525,8 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                   </div>
                   <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
                     <span>Loan: PKR {formatCurrency(row.totalLoan)}</span>
-                    <span className="font-semibold text-rose-700">
-                      Deducted: -PKR {formatCurrency(row.loanDeduction)}
+                    <span className={isPaid ? 'font-semibold text-rose-700' : 'font-semibold text-amber-700'}>
+                      {isPaid ? 'Deducted' : 'Installment'}: -PKR {formatCurrency(row.loanDeduction)}
                     </span>
                   </div>
                 </div>
@@ -502,45 +534,82 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
             })}
           </div>
 
-          {/* Tablet/Desktop Tabular Period Ledger (>=640px) */}
+          {/* Tablet/Desktop Tabular Installment Schedule (>=640px) */}
           <div className="hidden sm:block overflow-x-auto">
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-left text-[11px] font-semibold text-slate-500">
-                  <th className="py-2 pr-3">Period ID</th>
-                  <th className="py-2 px-3 text-right">Period Loan</th>
-                  <th className="py-2 px-3 text-right">Deducted</th>
-                  <th className="py-2 pl-3 text-right">Remaining Loan</th>
+                  <th className="py-2 pr-2">#</th>
+                  <th className="py-2 px-2">Deduction Date</th>
+                  <th className="py-2 px-2 text-center">Status</th>
+                  <th className="py-2 px-2 text-right">Loan Balance</th>
+                  <th className="py-2 px-2 text-right">Installment</th>
+                  <th className="py-2 pl-2 text-right">Remaining</th>
                   {allowManage && <th className="w-10 py-2 pl-2 text-right" />}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
-                {ledger.rows.map((row) => {
+                {ledger.scheduleRows.map((row, idx) => {
+                  const isPaid = row.status === 'paid';
                   const canDelete =
                     allowManage &&
+                    !row.isProjected &&
                     !row.isCurrent &&
                     Boolean(onDeletePeriod) &&
                     persistedPeriodSet.has(row.periodId.trim());
                   return (
                     <tr
-                      key={row.periodId}
-                      className={row.isCurrent ? 'bg-teal-50/40' : 'hover:bg-slate-50/70'}
+                      key={`${row.periodId}-${row.isProjected ? 'p' : 'a'}`}
+                      className={
+                        row.isCurrent
+                          ? 'bg-teal-50/50'
+                          : row.remainingLoan === 0
+                          ? 'bg-emerald-50/40'
+                          : row.isProjected
+                          ? 'bg-amber-50/20 hover:bg-amber-50/40'
+                          : 'hover:bg-slate-50/70'
+                      }
                     >
-                      <td className="py-2.5 pr-3 font-semibold text-slate-900">
-                        <span>{row.periodId}</span>
-                        {row.isCurrent && (
-                          <span className="ml-2 font-sans text-[11px] font-semibold text-teal-700">
-                            · Current
-                          </span>
-                        )}
+                      <td className="py-2.5 pr-2 text-slate-400">{idx + 1}</td>
+                      <td className="py-2.5 px-2">
+                        <div className="font-semibold text-slate-900">
+                          {row.deductionDate}
+                          {row.isCurrent && (
+                            <span className="ml-1.5 font-sans text-[10px] font-semibold text-teal-700">
+                              · Current
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] font-normal text-slate-400">
+                          {row.periodId}
+                        </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right text-slate-700">
+                      <td className="py-2.5 px-2 text-center">
+                        <span
+                          className={`inline-block rounded-md px-2 py-0.5 font-sans text-[10px] font-bold uppercase tracking-wide ${
+                            isPaid
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {isPaid ? 'Paid' : 'Pending'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right text-slate-700">
                         PKR {formatCurrency(row.totalLoan)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-semibold text-rose-700">
+                      <td
+                        className={`py-2.5 px-2 text-right font-semibold ${
+                          isPaid ? 'text-rose-700' : 'text-amber-700'
+                        }`}
+                      >
                         - PKR {formatCurrency(row.loanDeduction)}
                       </td>
-                      <td className="py-2.5 pl-3 text-right font-bold text-slate-900">
+                      <td
+                        className={`py-2.5 pl-2 text-right font-bold ${
+                          row.remainingLoan === 0 ? 'text-emerald-700' : 'text-slate-900'
+                        }`}
+                      >
                         PKR {formatCurrency(row.remainingLoan)}
                       </td>
                       {allowManage && (
@@ -556,7 +625,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                             </button>
                           ) : (
                             <span className="text-[10px] font-sans text-slate-400">
-                              {row.isCurrent ? 'Active' : 'Slip'}
+                              {row.isProjected ? 'Plan' : row.isCurrent ? 'Active' : 'Saved'}
                             </span>
                           )}
                         </td>
@@ -567,16 +636,16 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-slate-200 bg-slate-50/70 font-mono font-bold tabular-nums">
-                  <td className="py-2.5 pr-3 font-sans text-slate-800">
-                    Total ({ledger.totalPeriodsCount} Periods)
+                  <td colSpan={3} className="py-2.5 pr-3 font-sans text-slate-800">
+                    Total: {ledger.totalInstallmentsCount} Installments ({ledger.paidInstallmentsCount} Paid · {ledger.pendingInstallmentsCount} Pending)
                   </td>
-                  <td className="py-2.5 px-3 text-right text-slate-700">
+                  <td className="py-2.5 px-2 text-right text-slate-700">
                     PKR {formatCurrency(ledger.openingTotalLoan)}
                   </td>
-                  <td className="py-2.5 px-3 text-right text-rose-700">
+                  <td className="py-2.5 px-2 text-right text-rose-700">
                     - PKR {formatCurrency(ledger.totalDeductedAllPeriods)}
                   </td>
-                  <td className="py-2.5 pl-3 text-right text-emerald-800">
+                  <td className="py-2.5 pl-2 text-right text-emerald-800">
                     PKR {formatCurrency(ledger.currentRemainingLoan)}
                   </td>
                   {allowManage && <td />}

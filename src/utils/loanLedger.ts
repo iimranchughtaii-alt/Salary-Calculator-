@@ -7,19 +7,119 @@ import type {
 import { getPeriodOrder } from './calendarUtils';
 import { formatCurrency, round2 } from './salaryMath';
 
+export type LoanRowStatus = 'paid' | 'pending';
+
 export interface LoanSummaryRow extends LoanHistoryEntry {
   isCurrent: boolean;
+  isProjected: boolean;
+  status: LoanRowStatus;
+  deductionDate: string;
   hasUnsavedDifference?: boolean;
 }
 
 export interface LoanLedgerSummary {
   rows: LoanSummaryRow[];
+  scheduleRows: LoanSummaryRow[];
   totalPeriodsCount: number;
+  totalInstallmentsCount: number;
+  paidInstallmentsCount: number;
+  pendingInstallmentsCount: number;
   deductionPeriodsCount: number;
   openingTotalLoan: number;
   totalDeductedAllPeriods: number;
   currentRemainingLoan: number;
   repaidPercent: number;
+}
+
+const MAX_PROJECTED_INSTALLMENTS = 120;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function getDaysInMonth(year: number, month1Based: number): number {
+  return new Date(year, month1Based, 0).getDate();
+}
+
+/**
+ * Computes the salary/deduction payout date from a biweekly period ID:
+ * - Period 01-15-MM-YYYY -> paid on 22nd of the SAME month: "22-MM-YYYY"
+ * - Period 16-30/31-MM-YYYY -> paid on 7th of the NEXT month: "07-NEXT_MM-NEXT_YYYY"
+ */
+export function formatDeductionDate(periodId: string, salaryMonth?: string): string {
+  const clean = periodId.trim();
+  const match = clean.match(/^(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{4})$/);
+  if (match) {
+    const startDay = Number(match[1]);
+    const month = Number(match[3]);
+    const year = Number(match[4]);
+    if (year >= 1900 && month >= 1 && month <= 12) {
+      if (startDay <= 15) {
+        return `22-${pad2(month)}-${year}`;
+      }
+      const nextMonth = month === 12 ? 1 : month + 1;
+      const nextYear = month === 12 ? year + 1 : year;
+      return `07-${pad2(nextMonth)}-${nextYear}`;
+    }
+  }
+  if (salaryMonth && /^\d{4}-\d{2}$/.test(salaryMonth.trim())) {
+    const [yStr, mStr] = salaryMonth.trim().split('-');
+    const year = Number(yStr);
+    const month = Number(mStr);
+    if (year >= 1900 && month >= 1 && month <= 12) {
+      if (clean.startsWith('16')) {
+        const nextMonth = month === 12 ? 1 : month + 1;
+        const nextYear = month === 12 ? year + 1 : year;
+        return `07-${pad2(nextMonth)}-${nextYear}`;
+      }
+      return `22-${pad2(month)}-${year}`;
+    }
+  }
+  return clean;
+}
+
+/**
+ * Advances a biweekly periodId to the immediately following half-month period.
+ */
+export function getNextPeriodId(
+  periodId: string,
+  salaryMonth?: string
+): { periodId: string; salaryMonth: string } | null {
+  const clean = periodId.trim();
+  const match = clean.match(/^(\d{1,2})-(\d{1,2})-(\d{1,2})-(\d{4})$/);
+  let startDay = 1;
+  let month = 0;
+  let year = 0;
+
+  if (match) {
+    startDay = Number(match[1]);
+    month = Number(match[3]);
+    year = Number(match[4]);
+  } else if (salaryMonth && /^\d{4}-\d{2}$/.test(salaryMonth.trim())) {
+    const [yStr, mStr] = salaryMonth.trim().split('-');
+    year = Number(yStr);
+    month = Number(mStr);
+    startDay = clean.startsWith('16') ? 16 : 1;
+  } else {
+    return null;
+  }
+
+  if (year < 1900 || month < 1 || month > 12) return null;
+
+  if (startDay <= 15) {
+    const lastDay = getDaysInMonth(year, month);
+    return {
+      periodId: `16-${pad2(lastDay)}-${pad2(month)}-${year}`,
+      salaryMonth: `${year}-${pad2(month)}`,
+    };
+  }
+
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const nextYear = month === 12 ? year + 1 : year;
+  return {
+    periodId: `01-15-${pad2(nextMonth)}-${nextYear}`,
+    salaryMonth: `${nextYear}-${pad2(nextMonth)}`,
+  };
 }
 
 /**
@@ -103,6 +203,9 @@ export function buildLoanSummary(
       recordedAt: slip.savedAt,
       source: 'slip',
       isCurrent: false,
+      isProjected: false,
+      status: loanDeduction > 0 ? 'paid' : 'pending',
+      deductionDate: formatDeductionDate(periodKey, slip.salaryConfig.salaryMonth),
     });
   }
 
@@ -114,15 +217,19 @@ export function buildLoanSummary(
     const loanDeduction = round2(Math.max(0, Number(snap.salaryConfig.loanDeduction) || 0));
     if (totalLoan <= 0 && loanDeduction <= 0) continue;
 
+    const salaryMonth = snap.salaryMonth || snap.salaryConfig.salaryMonth;
     byPeriod.set(periodKey, {
       periodId: periodKey,
-      salaryMonth: snap.salaryMonth || snap.salaryConfig.salaryMonth,
+      salaryMonth,
       totalLoan,
       loanDeduction,
       remainingLoan: round2(Math.max(0, totalLoan - loanDeduction)),
       recordedAt: snap.savedAt || workspace.updatedAt || new Date().toISOString(),
       source: 'saved',
       isCurrent: false,
+      isProjected: false,
+      status: loanDeduction > 0 ? 'paid' : 'pending',
+      deductionDate: formatDeductionDate(periodKey, salaryMonth),
     });
   }
 
@@ -130,13 +237,18 @@ export function buildLoanSummary(
   for (const item of workspace.loanHistory || []) {
     const periodKey = (item.periodId || '').trim();
     if (!periodKey) continue;
+    const totalLoan = round2(Math.max(0, Number(item.totalLoan) || 0));
+    const loanDeduction = round2(Math.max(0, Number(item.loanDeduction) || 0));
     byPeriod.set(periodKey, {
       ...item,
       periodId: periodKey,
-      totalLoan: round2(Math.max(0, Number(item.totalLoan) || 0)),
-      loanDeduction: round2(Math.max(0, Number(item.loanDeduction) || 0)),
+      totalLoan,
+      loanDeduction,
       remainingLoan: round2(Math.max(0, Number(item.remainingLoan) || 0)),
       isCurrent: false,
+      isProjected: false,
+      status: loanDeduction > 0 ? 'paid' : 'pending',
+      deductionDate: formatDeductionDate(periodKey, item.salaryMonth),
     });
   }
 
@@ -158,11 +270,20 @@ export function buildLoanSummary(
         recordedAt: workspace.updatedAt || new Date().toISOString(),
         source: existing?.source || 'saved',
         isCurrent: true,
+        isProjected: false,
+        status: currentDeduction > 0 ? 'paid' : 'pending',
+        deductionDate: formatDeductionDate(
+          currentPeriodKey,
+          workspace.salaryConfig.salaryMonth
+        ),
       });
     } else if (existing) {
       byPeriod.set(currentPeriodKey, {
         ...existing,
         isCurrent: true,
+        isProjected: false,
+        status: existing.loanDeduction > 0 ? 'paid' : 'pending',
+        deductionDate: formatDeductionDate(currentPeriodKey, existing.salaryMonth),
       });
     }
   }
@@ -196,9 +317,63 @@ export function buildLoanSummary(
   const repaidPercent =
     denominator > 0 ? Math.min(100, round2((totalDeductedAllPeriods / denominator) * 100)) : 0;
 
+  // Build full installment schedule from full loan down to 0.00
+  const scheduleRows: LoanSummaryRow[] = [...rows];
+  const lastRow = rows[rows.length - 1];
+  const lastDeductingRow = [...rows].reverse().find((r) => r.loanDeduction > 0);
+  const installmentAmount = round2(
+    currentDeduction > 0
+      ? currentDeduction
+      : lastDeductingRow
+      ? lastDeductingRow.loanDeduction
+      : 0
+  );
+
+  if (lastRow && lastRow.remainingLoan > 0 && installmentAmount > 0) {
+    let rem = lastRow.remainingLoan;
+    let cursorPeriodId = lastRow.periodId;
+    let cursorMonth = lastRow.salaryMonth;
+    let count = 0;
+
+    while (rem > 0 && count < MAX_PROJECTED_INSTALLMENTS) {
+      const nextPeriod = getNextPeriodId(cursorPeriodId, cursorMonth);
+      if (!nextPeriod) break;
+      const leftoverAfter = round2(rem - installmentAmount);
+      const ded =
+        rem <= installmentAmount || (leftoverAfter > 0 && leftoverAfter < installmentAmount)
+          ? rem
+          : installmentAmount;
+      const nextRem = round2(Math.max(0, rem - ded));
+      scheduleRows.push({
+        periodId: nextPeriod.periodId,
+        salaryMonth: nextPeriod.salaryMonth,
+        totalLoan: rem,
+        loanDeduction: ded,
+        remainingLoan: nextRem,
+        recordedAt: '',
+        source: undefined,
+        isCurrent: false,
+        isProjected: true,
+        status: 'pending',
+        deductionDate: formatDeductionDate(nextPeriod.periodId, nextPeriod.salaryMonth),
+      });
+      rem = nextRem;
+      cursorPeriodId = nextPeriod.periodId;
+      cursorMonth = nextPeriod.salaryMonth;
+      count += 1;
+    }
+  }
+
+  const paidInstallmentsCount = scheduleRows.filter((r) => r.status === 'paid').length;
+  const pendingInstallmentsCount = scheduleRows.filter((r) => r.status === 'pending').length;
+
   return {
     rows,
+    scheduleRows,
     totalPeriodsCount: rows.length,
+    totalInstallmentsCount: scheduleRows.length,
+    paidInstallmentsCount,
+    pendingInstallmentsCount,
     deductionPeriodsCount,
     openingTotalLoan,
     totalDeductedAllPeriods,
@@ -212,21 +387,25 @@ export function buildWhatsAppLoanSummaryText(
   ledger: LoanLedgerSummary
 ): string {
   const lines: string[] = [
-    `*LOAN DEDUCTION SUMMARY*`,
+    `*LOAN DEDUCTION SCHEDULE*`,
     `Name: ${employee.name || '-'}`,
     `Emp ID: ${employee.employeeId || '-'}`,
+    `Total Loan: PKR ${formatCurrency(ledger.openingTotalLoan)}`,
+    `Paid: ${ledger.paidInstallmentsCount} | Pending: ${ledger.pendingInstallmentsCount}`,
     `-----------------------------`,
   ];
 
-  if (ledger.rows.length === 0) {
+  const items = ledger.scheduleRows.length > 0 ? ledger.scheduleRows : ledger.rows;
+  if (items.length === 0) {
     lines.push('No loan deduction periods recorded yet.');
   } else {
-    ledger.rows.forEach((row, idx) => {
+    items.forEach((row, idx) => {
+      const statusLabel = row.status === 'paid' ? 'PAID' : 'PENDING';
       const currentTag = row.isCurrent ? ' (Current)' : '';
       lines.push(
-        `${idx + 1}. Period ${row.periodId}${currentTag}: Loan ${formatCurrency(
+        `${idx + 1}. ${row.deductionDate}${currentTag} [${statusLabel}]: Loan ${formatCurrency(
           row.totalLoan
-        )} | Deducted -${formatCurrency(row.loanDeduction)} | Remaining ${formatCurrency(
+        )} | Ded -${formatCurrency(row.loanDeduction)} | Rem ${formatCurrency(
           row.remainingLoan
         )}`
       );
@@ -235,7 +414,7 @@ export function buildWhatsAppLoanSummaryText(
 
   lines.push(
     `-----------------------------`,
-    `Total Deducted (${ledger.deductionPeriodsCount} Periods): PKR ${formatCurrency(
+    `Total Deducted (${ledger.paidInstallmentsCount} Paid): PKR ${formatCurrency(
       ledger.totalDeductedAllPeriods
     )}`,
     `*Current Remaining Loan: PKR ${formatCurrency(ledger.currentRemainingLoan)}*`

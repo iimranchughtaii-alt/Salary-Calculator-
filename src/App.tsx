@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,6 +8,7 @@ import {
   FileText,
   Image as ImageIcon,
   Mail,
+  MoreVertical,
   Phone,
   RotateCcw,
   Save,
@@ -60,8 +61,30 @@ export default function App() {
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const [showDeveloperModal, setShowDeveloperModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showDesktopMenu, setShowDesktopMenu] = useState(false);
+  const desktopMenuRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const isOnline = useOnlineStatus();
+
+  useEffect(() => {
+    if (!showDesktopMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (desktopMenuRef.current && !desktopMenuRef.current.contains(e.target as Node)) {
+        setShowDesktopMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowDesktopMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showDesktopMenu]);
 
   const notify = (message: string) => {
     setToastMessage(message);
@@ -201,36 +224,29 @@ export default function App() {
             </span>
           </button>
 
-          {/* Zone 2: Desktop Teal Segmented Nav Switcher */}
+          {/* Zone 2: Desktop Primary Tab (PaySlip & Settings live in 3-dots menu) */}
           <nav
             aria-label="Primary Desktop Navigation"
             className="hidden md:flex items-center gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/90 p-1 text-xs font-semibold"
           >
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => runGuardedAction(() => setActiveTab(item.id))}
-                  className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 py-1.5 transition-all whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-teal-700 text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                  }`}
-                >
-                  <Icon
-                    className={`h-4 w-4 ${active ? 'text-white' : 'text-slate-400'}`}
-                    strokeWidth={active ? 2.2 : 1.8}
-                  />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              onClick={() => runGuardedAction(() => setActiveTab('attendance'))}
+              className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 py-1.5 transition-all whitespace-nowrap shrink-0 ${
+                activeTab === 'attendance'
+                  ? 'bg-teal-700 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
+              }`}
+            >
+              <Clock
+                className={`h-4 w-4 ${activeTab === 'attendance' ? 'text-white' : 'text-slate-400'}`}
+                strokeWidth={activeTab === 'attendance' ? 2.2 : 1.8}
+              />
+              <span>Time Entry</span>
+            </button>
           </nav>
 
-          {/* Zone 3: Fixed Contextual Tab Action (Save Now on Entry, Save JPG on PaySlip) */}
+          {/* Zone 3: Fixed Contextual Tab Action + Desktop 3-Dots Menu (PaySlip & Settings) */}
           <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 min-w-[92px]">
             <PWAInstallButton variant="compact" />
             {activeTab === 'attendance' && (
@@ -265,6 +281,60 @@ export default function App() {
                 <span>Save JPG</span>
               </button>
             )}
+
+            {/* Desktop 3-dots menu for PaySlip & Settings */}
+            <div ref={desktopMenuRef} className="relative hidden md:block">
+              <button
+                type="button"
+                onClick={() => setShowDesktopMenu((prev) => !prev)}
+                aria-label="Open menu for PaySlip and Settings"
+                aria-haspopup="menu"
+                aria-expanded={showDesktopMenu}
+                className={`inline-flex h-[40px] w-[40px] items-center justify-center rounded-xl border transition-colors shrink-0 ${
+                  showDesktopMenu || activeTab === 'slip' || activeTab === 'settings'
+                    ? 'border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+                title="PaySlip & Settings"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+
+              {showDesktopMenu && (
+                <div
+                  role="menu"
+                  aria-label="Desktop navigation menu"
+                  className="absolute right-0 mt-2 w-48 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl z-50"
+                >
+                  {NAV_ITEMS.filter((item) => item.id !== 'attendance').map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        role="menuitem"
+                        type="button"
+                        onClick={() => {
+                          setShowDesktopMenu(false);
+                          runGuardedAction(() => setActiveTab(item.id));
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-teal-700'}`}
+                          strokeWidth={active ? 2.2 : 1.9}
+                        />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
