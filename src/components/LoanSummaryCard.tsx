@@ -7,6 +7,7 @@ import {
   History,
   Image as ImageIcon,
   MessageCircle,
+  Pencil,
   Plus,
   Printer,
   Share2,
@@ -18,6 +19,7 @@ import {
   buildLoanSummary,
   buildWhatsAppLoanSummaryText,
   formatDeductionDate,
+  getRegularInstallmentAmount,
   previewPastPeriodLoanSchedule,
 } from '../utils/loanLedger';
 import {
@@ -39,6 +41,7 @@ interface LoanSummaryCardProps {
     loanDeduction: number;
   }) => void;
   onDeletePeriod?: (periodId: string) => void;
+  onUpdateInstallmentDeduction?: (periodId: string, newDeduction: number) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -49,12 +52,15 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
   showPrintToggle = false,
   onUpsertPeriod,
   onDeletePeriod,
+  onUpdateInstallmentDeduction,
   onNotify,
 }) => {
   const [showAddForm, setShowAddForm] = useState(false);
   const [periodInput, setPeriodInput] = useState('');
   const [totalLoanInput, setTotalLoanInput] = useState('');
   const [deductionInput, setDeductionInput] = useState('');
+  const [editingPeriodId, setEditingPeriodId] = useState<string | null>(null);
+  const [editAmountInput, setEditAmountInput] = useState('');
   const [copied, setCopied] = useState(false);
   const [includeInPrint, setIncludeInPrint] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -67,6 +73,39 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
     () => buildLoanSummary(workspace, savedSlips),
     [workspace, savedSlips]
   );
+
+  const regularInstallment = useMemo(
+    () => getRegularInstallmentAmount(ledger.scheduleRows, workspace.salaryConfig.loanDeduction),
+    [ledger.scheduleRows, workspace.salaryConfig.loanDeduction]
+  );
+
+  const canEditRows = Boolean(allowManage && onUpdateInstallmentDeduction);
+
+  const openRowEditor = (periodId: string, currentDeduction: number) => {
+    setEditingPeriodId(periodId);
+    setEditAmountInput(String(currentDeduction));
+  };
+
+  const closeRowEditor = () => {
+    setEditingPeriodId(null);
+    setEditAmountInput('');
+  };
+
+  const commitRowEdit = (periodId: string, deductionDate: string, rawValue: number) => {
+    if (!onUpdateInstallmentDeduction) return;
+    const sanitized = Math.max(0, Number.isFinite(rawValue) ? rawValue : 0);
+    onUpdateInstallmentDeduction(periodId, sanitized);
+    closeRowEditor();
+    if (sanitized <= 0) {
+      onNotify?.(
+        `${deductionDate} marked SKIPPED (PKR 0.00). Remaining schedule recalculated.`
+      );
+    } else {
+      onNotify?.(
+        `${deductionDate} updated to PKR ${formatCurrency(sanitized)}. Remaining schedule recalculated.`
+      );
+    }
+  };
 
   const manualSchedulePreview = useMemo(
     () =>
@@ -187,11 +226,17 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
               Loan Deduction Summary
             </h3>
             <p className="text-xs text-slate-500">
-              Full installment schedule (Paid &amp; Pending) ·{' '}
+              Full installment schedule ({ledger.skippedInstallmentsCount > 0 ? 'Paid, Skipped & Pending' : 'Paid & Pending'}) ·{' '}
               <span className="font-mono font-medium text-slate-700">
                 {ledger.totalInstallmentsCount} Installment{ledger.totalInstallmentsCount === 1 ? '' : 's'}
               </span>{' '}
               (<span className="font-semibold text-emerald-700">{ledger.paidInstallmentsCount} Paid</span>
+              {ledger.skippedInstallmentsCount > 0 && (
+                <>
+                  {' · '}
+                  <span className="font-semibold text-slate-600">{ledger.skippedInstallmentsCount} Skipped</span>
+                </>
+              )}
               {' · '}
               <span className="font-semibold text-amber-700">{ledger.pendingInstallmentsCount} Pending</span>)
             </p>
@@ -477,6 +522,13 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
           <div className="divide-y divide-slate-100 sm:hidden">
             {ledger.scheduleRows.map((row, idx) => {
               const isPaid = row.status === 'paid';
+              const isSkipped = row.status === 'skipped';
+              const isEditing = canEditRows && editingPeriodId === row.periodId;
+              const previewDed = Math.min(
+                row.totalLoan,
+                Math.max(0, Number(editAmountInput) || 0)
+              );
+              const previewRem = Math.max(0, row.totalLoan - previewDed);
               const canDelete =
                 allowManage &&
                 !row.isProjected &&
@@ -487,8 +539,12 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                 <div
                   key={`${row.periodId}-${row.isProjected ? 'p' : 'a'}`}
                   className={`py-3 space-y-1.5 ${
-                    row.isCurrent
+                    isEditing
+                      ? 'bg-teal-50/70 -mx-2 px-2 rounded-xl border border-teal-200 my-1'
+                      : row.isCurrent
                       ? 'bg-teal-50/40 -mx-2 px-2 rounded-lg'
+                      : isSkipped
+                      ? 'bg-slate-50/70 -mx-2 px-2 rounded-lg opacity-90'
                       : !isPaid
                       ? 'opacity-90'
                       : ''
@@ -507,10 +563,12 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                           className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                             isPaid
                               ? 'bg-emerald-100 text-emerald-800'
+                              : isSkipped
+                              ? 'bg-slate-200 text-slate-700'
                               : 'bg-amber-100 text-amber-800'
                           }`}
                         >
-                          {isPaid ? 'Paid' : 'Pending'}
+                          {isPaid ? 'Paid' : isSkipped ? 'Skipped' : 'Pending'}
                         </span>
                         {row.isCurrent && (
                           <span className="text-[10px] font-semibold text-teal-700">
@@ -522,7 +580,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                         Period: {row.periodId}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       <span
                         className={`font-mono text-xs font-bold tabular-nums ${
                           row.remainingLoan === 0 ? 'text-emerald-700' : 'text-slate-900'
@@ -530,12 +588,34 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                       >
                         Rem: {formatCurrency(row.remainingLoan)}
                       </span>
-                      {canDelete && (
+                      {canEditRows && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isEditing
+                              ? closeRowEditor()
+                              : openRowEditor(row.periodId, row.loanDeduction)
+                          }
+                          aria-label={`Edit deduction for ${row.deductionDate}`}
+                          className={`no-print inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                            isEditing
+                              ? 'bg-teal-700 text-white'
+                              : 'text-teal-700 hover:bg-teal-50'
+                          }`}
+                        >
+                          {isEditing ? (
+                            <X className="h-3.5 w-3.5" />
+                          ) : (
+                            <Pencil className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                      {canDelete && !isEditing && (
                         <button
                           type="button"
                           onClick={() => onDeletePeriod?.(row.periodId)}
                           aria-label={`Remove period ${row.periodId}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
+                          className="no-print inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -544,10 +624,93 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                   </div>
                   <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
                     <span>Loan: PKR {formatCurrency(row.totalLoan)}</span>
-                    <span className={isPaid ? 'font-semibold text-rose-700' : 'font-semibold text-amber-700'}>
-                      {isPaid ? 'Deducted' : 'Installment'}: -PKR {formatCurrency(row.loanDeduction)}
+                    <span
+                      className={
+                        isPaid
+                          ? 'font-semibold text-rose-700'
+                          : isSkipped
+                          ? 'font-semibold text-slate-600'
+                          : 'font-semibold text-amber-700'
+                      }
+                    >
+                      {isSkipped
+                        ? 'Skipped: PKR 0.00'
+                        : `${isPaid ? 'Deducted' : 'Installment'}: -PKR ${formatCurrency(
+                            row.loanDeduction
+                          )}`}
                     </span>
                   </div>
+
+                  {isEditing && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        commitRowEdit(
+                          row.periodId,
+                          row.deductionDate,
+                          Number(editAmountInput) || 0
+                        );
+                      }}
+                      className="no-print mt-2 space-y-2 border-t border-teal-200/80 pt-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-semibold text-slate-700">
+                          Deduction (PKR)
+                        </label>
+                        <span className="font-mono text-[11px] font-semibold text-teal-800 tabular-nums">
+                          Rem: PKR {formatCurrency(previewRem)}
+                        </span>
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        max={row.totalLoan}
+                        step="any"
+                        autoFocus
+                        value={editAmountInput}
+                        onChange={(e) => setEditAmountInput(e.target.value)}
+                        placeholder="0 to skip"
+                        className="min-h-[40px] w-full rounded-xl border border-teal-300 bg-white px-3 py-1.5 font-mono text-xs font-semibold text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => commitRowEdit(row.periodId, row.deductionDate, 0)}
+                          className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          Skip (0)
+                        </button>
+                        {regularInstallment > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditAmountInput(
+                                String(Math.min(row.totalLoan, Math.round((regularInstallment / 2) * 100) / 100))
+                              )
+                            }
+                            className="min-h-[34px] rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            Half ({formatCurrency(Math.min(row.totalLoan, regularInstallment / 2))})
+                          </button>
+                        )}
+                        <div className="ml-auto flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={closeRowEditor}
+                            className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            className="min-h-[34px] rounded-lg bg-teal-700 px-3 text-[11px] font-semibold text-white hover:bg-teal-800"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
                 </div>
               );
             })}
@@ -564,12 +727,19 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                   <th className="py-2 px-2 text-right">Loan Balance</th>
                   <th className="py-2 px-2 text-right">Installment</th>
                   <th className="py-2 pl-2 text-right">Remaining</th>
-                  {allowManage && <th className="w-10 py-2 pl-2 text-right" />}
+                  {allowManage && <th className="no-print w-24 py-2 pl-2 text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                 {ledger.scheduleRows.map((row, idx) => {
                   const isPaid = row.status === 'paid';
+                  const isSkipped = row.status === 'skipped';
+                  const isEditing = canEditRows && editingPeriodId === row.periodId;
+                  const previewDed = Math.min(
+                    row.totalLoan,
+                    Math.max(0, Number(editAmountInput) || 0)
+                  );
+                  const previewRem = Math.max(0, row.totalLoan - previewDed);
                   const canDelete =
                     allowManage &&
                     !row.isProjected &&
@@ -577,86 +747,204 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                     Boolean(onDeletePeriod) &&
                     persistedPeriodSet.has(row.periodId.trim());
                   return (
-                    <tr
-                      key={`${row.periodId}-${row.isProjected ? 'p' : 'a'}`}
-                      className={
-                        row.isCurrent
-                          ? 'bg-teal-50/50'
-                          : row.remainingLoan === 0
-                          ? 'bg-emerald-50/40'
-                          : !isPaid
-                          ? 'bg-amber-50/20 hover:bg-amber-50/40'
-                          : 'hover:bg-slate-50/70'
-                      }
-                    >
-                      <td className="py-2.5 pr-2 text-slate-400">{idx + 1}</td>
-                      <td className="py-2.5 px-2">
-                        <div className="font-semibold text-slate-900">
-                          {row.deductionDate}
-                          {row.isCurrent && (
-                            <span className="ml-1.5 font-sans text-[10px] font-semibold text-teal-700">
-                              · Current
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10px] font-normal text-slate-400">
-                          {row.periodId}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-2 text-center">
-                        <span
-                          className={`inline-block rounded-md px-2 py-0.5 font-sans text-[10px] font-bold uppercase tracking-wide ${
+                    <React.Fragment key={`${row.periodId}-${row.isProjected ? 'p' : 'a'}`}>
+                      <tr
+                        className={
+                          isEditing
+                            ? 'bg-teal-50/70'
+                            : row.isCurrent
+                            ? 'bg-teal-50/50'
+                            : row.remainingLoan === 0
+                            ? 'bg-emerald-50/40'
+                            : isSkipped
+                            ? 'bg-slate-50/70 hover:bg-slate-100/70'
+                            : !isPaid
+                            ? 'bg-amber-50/20 hover:bg-amber-50/40'
+                            : 'hover:bg-slate-50/70'
+                        }
+                      >
+                        <td className="py-2.5 pr-2 text-slate-400">{idx + 1}</td>
+                        <td className="py-2.5 px-2">
+                          <div className="font-semibold text-slate-900">
+                            {row.deductionDate}
+                            {row.isCurrent && (
+                              <span className="ml-1.5 font-sans text-[10px] font-semibold text-teal-700">
+                                · Current
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-normal text-slate-400">
+                            {row.periodId}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 text-center">
+                          <span
+                            className={`inline-block rounded-md px-2 py-0.5 font-sans text-[10px] font-bold uppercase tracking-wide ${
+                              isPaid
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : isSkipped
+                                ? 'bg-slate-200 text-slate-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {isPaid ? 'Paid' : isSkipped ? 'Skipped' : 'Pending'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2 text-right text-slate-700">
+                          PKR {formatCurrency(row.totalLoan)}
+                        </td>
+                        <td
+                          className={`py-2.5 px-2 text-right font-semibold ${
                             isPaid
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
+                              ? 'text-rose-700'
+                              : isSkipped
+                              ? 'text-slate-500'
+                              : 'text-amber-700'
                           }`}
                         >
-                          {isPaid ? 'Paid' : 'Pending'}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-2 text-right text-slate-700">
-                        PKR {formatCurrency(row.totalLoan)}
-                      </td>
-                      <td
-                        className={`py-2.5 px-2 text-right font-semibold ${
-                          isPaid ? 'text-rose-700' : 'text-amber-700'
-                        }`}
-                      >
-                        - PKR {formatCurrency(row.loanDeduction)}
-                      </td>
-                      <td
-                        className={`py-2.5 pl-2 text-right font-bold ${
-                          row.remainingLoan === 0 ? 'text-emerald-700' : 'text-slate-900'
-                        }`}
-                      >
-                        PKR {formatCurrency(row.remainingLoan)}
-                      </td>
-                      {allowManage && (
-                        <td className="py-2.5 pl-2 text-right">
-                          {canDelete ? (
-                            <button
-                              type="button"
-                              onClick={() => onDeletePeriod?.(row.periodId)}
-                              aria-label={`Remove period ${row.periodId}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          ) : (
-                            <span className="text-[10px] font-sans text-slate-400">
-                              {row.isProjected ? 'Plan' : row.isCurrent ? 'Active' : 'Saved'}
-                            </span>
-                          )}
+                          {isSkipped
+                            ? 'PKR 0.00'
+                            : `- PKR ${formatCurrency(row.loanDeduction)}`}
                         </td>
+                        <td
+                          className={`py-2.5 pl-2 text-right font-bold ${
+                            row.remainingLoan === 0 ? 'text-emerald-700' : 'text-slate-900'
+                          }`}
+                        >
+                          PKR {formatCurrency(row.remainingLoan)}
+                        </td>
+                        {allowManage && (
+                          <td className="no-print py-2.5 pl-2 text-right">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {canEditRows && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isEditing
+                                      ? closeRowEditor()
+                                      : openRowEditor(row.periodId, row.loanDeduction)
+                                  }
+                                  className={`inline-flex h-8 items-center gap-1 rounded-lg px-2 font-sans text-[11px] font-semibold transition-colors ${
+                                    isEditing
+                                      ? 'bg-teal-700 text-white'
+                                      : 'border border-slate-200 bg-white text-teal-700 hover:bg-teal-50'
+                                  }`}
+                                >
+                                  {isEditing ? (
+                                    <X className="h-3 w-3" />
+                                  ) : (
+                                    <>
+                                      <Pencil className="h-3 w-3" />
+                                      <span>Edit</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              {canDelete && !isEditing && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeletePeriod?.(row.periodId)}
+                                  aria-label={`Remove period ${row.periodId}`}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {!canEditRows && !canDelete && (
+                                <span className="text-[10px] font-sans text-slate-400">
+                                  {row.isProjected ? 'Plan' : row.isCurrent ? 'Active' : 'Saved'}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                      {isEditing && (
+                        <tr className="no-print bg-teal-50/70">
+                          <td colSpan={allowManage ? 7 : 6} className="px-3 py-2.5">
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                commitRowEdit(
+                                  row.periodId,
+                                  row.deductionDate,
+                                  Number(editAmountInput) || 0
+                                );
+                              }}
+                              className="flex flex-wrap items-center gap-2 font-sans"
+                            >
+                              <span className="text-[11px] font-semibold text-slate-700">
+                                {row.deductionDate} Deduction:
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={row.totalLoan}
+                                step="any"
+                                autoFocus
+                                value={editAmountInput}
+                                onChange={(e) => setEditAmountInput(e.target.value)}
+                                placeholder="0 to skip"
+                                className="min-h-[36px] w-32 rounded-lg border border-teal-300 bg-white px-2.5 py-1 font-mono text-xs font-semibold text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                              />
+                              <span className="font-mono text-[11px] font-semibold text-teal-800 tabular-nums">
+                                Rem: PKR {formatCurrency(previewRem)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => commitRowEdit(row.periodId, row.deductionDate, 0)}
+                                className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                Skip (0)
+                              </button>
+                              {regularInstallment > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditAmountInput(
+                                      String(
+                                        Math.min(
+                                          row.totalLoan,
+                                          Math.round((regularInstallment / 2) * 100) / 100
+                                        )
+                                      )
+                                    )
+                                  }
+                                  className="min-h-[34px] rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                                >
+                                  Half ({formatCurrency(Math.min(row.totalLoan, regularInstallment / 2))})
+                                </button>
+                              )}
+                              <div className="ml-auto flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={closeRowEditor}
+                                  className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="submit"
+                                  className="min-h-[34px] rounded-lg bg-teal-700 px-3 text-[11px] font-semibold text-white hover:bg-teal-800"
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            </form>
+                          </td>
+                        </tr>
                       )}
-                    </tr>
+                    </React.Fragment>
                   );
                 })}
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-slate-200 bg-slate-50/70 font-mono font-bold tabular-nums">
                   <td colSpan={3} className="py-2.5 pr-3 font-sans text-slate-800">
-                    Total: {ledger.totalInstallmentsCount} Installments ({ledger.paidInstallmentsCount} Paid · {ledger.pendingInstallmentsCount} Pending)
+                    Total: {ledger.totalInstallmentsCount} Installments ({ledger.paidInstallmentsCount} Paid
+                    {ledger.skippedInstallmentsCount > 0 ? ` · ${ledger.skippedInstallmentsCount} Skipped` : ''}
+                    {' · '}
+                    {ledger.pendingInstallmentsCount} Pending)
                   </td>
                   <td className="py-2.5 px-2 text-right text-slate-700">
                     PKR {formatCurrency(ledger.openingTotalLoan)}
@@ -667,7 +955,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                   <td className="py-2.5 pl-2 text-right text-emerald-800">
                     PKR {formatCurrency(ledger.currentRemainingLoan)}
                   </td>
-                  {allowManage && <td />}
+                  {allowManage && <td className="no-print" />}
                 </tr>
               </tfoot>
             </table>

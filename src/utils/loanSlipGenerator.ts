@@ -149,9 +149,13 @@ export async function buildLoanLedgerJpg(
     y,
     `700 20px ${sans}`
   );
+  const skippedSummarySuffix =
+    ledger.skippedInstallmentsCount > 0
+      ? ` · ${ledger.skippedInstallmentsCount} Skipped`
+      : '';
   drawUnderlinedPair(
     'Installments:',
-    `${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid · ${ledger.pendingInstallmentsCount} Pending)`,
+    `${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid${skippedSummarySuffix} · ${ledger.pendingInstallmentsCount} Pending)`,
     rightLblX,
     rightValX,
     width - margin,
@@ -357,10 +361,13 @@ export async function buildLoanLedgerJpg(
   } else {
     scheduleRows.forEach((row, rIdx) => {
       const isPaid = row.status === 'paid';
+      const isSkipped = row.status === 'skipped';
       ctx.fillStyle = row.isCurrent
         ? '#F0FDFA'
         : row.remainingLoan === 0
         ? '#ECFDF5'
+        : isSkipped
+        ? '#F1F5F9'
         : !isPaid
         ? '#FFFBEB'
         : rIdx % 2 === 1
@@ -376,7 +383,7 @@ export async function buildLoanLedgerJpg(
         colX += w;
       });
 
-      const statusLabel = isPaid ? 'PAID' : 'PENDING';
+      const statusLabel = isPaid ? 'PAID' : isSkipped ? 'SKIPPED' : 'PENDING';
 
       colX = margin;
       // #
@@ -399,8 +406,8 @@ export async function buildLoanLedgerJpg(
       );
       colX += colWidths[1];
 
-      // Status (PAID / PENDING)
-      ctx.fillStyle = isPaid ? '#047857' : '#B45309';
+      // Status (PAID / SKIPPED / PENDING)
+      ctx.fillStyle = isPaid ? '#047857' : isSkipped ? '#475569' : '#B45309';
       ctx.textAlign = 'center';
       ctx.font = `700 17px ${sans}`;
       ctx.fillText(statusLabel, colX + colWidths[2] / 2, y + 29);
@@ -414,10 +421,10 @@ export async function buildLoanLedgerJpg(
       colX += colWidths[3];
 
       // Installment / Deducted
-      ctx.fillStyle = isPaid ? '#BE123C' : '#B45309';
+      ctx.fillStyle = isPaid ? '#BE123C' : isSkipped ? '#475569' : '#B45309';
       ctx.font = `700 19px ${mono}`;
       ctx.fillText(
-        `- ${formatCurrency(row.loanDeduction)}`,
+        isSkipped ? '0.00' : `- ${formatCurrency(row.loanDeduction)}`,
         colX + colWidths[4] - 14,
         y + 29
       );
@@ -448,7 +455,7 @@ export async function buildLoanLedgerJpg(
   ctx.fillStyle = '#020617';
   ctx.font = `700 19px ${sans}`;
   ctx.fillText(
-    `Total: ${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid · ${ledger.pendingInstallmentsCount} Pending)`,
+    `Total: ${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid${skippedSummarySuffix} · ${ledger.pendingInstallmentsCount} Pending)`,
     margin + 16,
     y + 31
   );
@@ -835,10 +842,13 @@ export function buildLoanLedgerPdf(
       }
 
       const isPaid = row.status === 'paid';
+      const isSkipped = row.status === 'skipped';
       if (row.isCurrent) {
         doc.setFillColor(240, 253, 250);
       } else if (row.remainingLoan === 0) {
         doc.setFillColor(236, 253, 245);
+      } else if (isSkipped) {
+        doc.setFillColor(241, 245, 249);
       } else if (!isPaid) {
         doc.setFillColor(255, 251, 235);
       } else if (idx % 2 === 1) {
@@ -856,7 +866,7 @@ export function buildLoanLedgerPdf(
         cx += w;
       });
 
-      const statusLabel = isPaid ? 'PAID' : 'PENDING';
+      const statusLabel = isPaid ? 'PAID' : isSkipped ? 'SKIPPED' : 'PENDING';
 
       cx = margin;
       doc.setFont('courier', 'normal');
@@ -886,6 +896,8 @@ export function buildLoanLedgerPdf(
       doc.setFont('helvetica', 'bold');
       if (isPaid) {
         doc.setTextColor(4, 120, 87);
+      } else if (isSkipped) {
+        doc.setTextColor(71, 85, 105);
       } else {
         doc.setTextColor(180, 83, 9);
       }
@@ -900,12 +912,19 @@ export function buildLoanLedgerPdf(
       doc.setFont('courier', 'bold');
       if (isPaid) {
         doc.setTextColor(190, 18, 60);
+      } else if (isSkipped) {
+        doc.setTextColor(71, 85, 105);
       } else {
         doc.setTextColor(180, 83, 9);
       }
-      doc.text(`- ${formatCurrency(row.loanDeduction)}`, cx + colW[5] - 2, y + 4.4, {
-        align: 'right',
-      });
+      doc.text(
+        isSkipped ? '0.00' : `- ${formatCurrency(row.loanDeduction)}`,
+        cx + colW[5] - 2,
+        y + 4.4,
+        {
+          align: 'right',
+        }
+      );
       cx += colW[5];
 
       if (row.remainingLoan === 0) {
@@ -934,8 +953,12 @@ export function buildLoanLedgerPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.1);
   doc.setTextColor(15, 23, 42);
+  const pdfSkippedSuffix =
+    ledger.skippedInstallmentsCount > 0
+      ? ` · ${ledger.skippedInstallmentsCount} Skipped`
+      : '';
   doc.text(
-    `Total: ${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid · ${ledger.pendingInstallmentsCount} Pending)`,
+    `Total: ${ledger.totalInstallmentsCount} (${ledger.paidInstallmentsCount} Paid${pdfSkippedSuffix} · ${ledger.pendingInstallmentsCount} Pending)`,
     margin + 2.5,
     y + 5.1
   );

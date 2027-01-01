@@ -7,7 +7,7 @@ import type {
 import { getPeriodOrder } from './calendarUtils';
 import { formatCurrency, round2 } from './salaryMath';
 
-export type LoanRowStatus = 'paid' | 'pending';
+export type LoanRowStatus = 'paid' | 'pending' | 'skipped';
 
 export interface LoanSummaryRow extends LoanHistoryEntry {
   isCurrent: boolean;
@@ -24,6 +24,7 @@ export interface LoanLedgerSummary {
   totalInstallmentsCount: number;
   paidInstallmentsCount: number;
   pendingInstallmentsCount: number;
+  skippedInstallmentsCount: number;
   deductionPeriodsCount: number;
   openingTotalLoan: number;
   totalDeductedAllPeriods: number;
@@ -66,7 +67,10 @@ function resolveInstallmentStatus(
   deductionDate: string,
   todayIso: string
 ): LoanRowStatus {
-  return loanDeduction > 0 && isDeductionDateDueOrPast(deductionDate, todayIso)
+  if (loanDeduction <= 0) {
+    return 'skipped';
+  }
+  return isDeductionDateDueOrPast(deductionDate, todayIso)
     ? 'paid'
     : 'pending';
 }
@@ -247,6 +251,128 @@ export function generateLoanScheduleEntries(
   }
 
   return entries;
+}
+
+export function getRegularInstallmentAmount(entries: LoanHistoryEntry[], fallback = 0): number {
+  const counts = new Map<number, number>();
+  for (const e of entries) {
+    const ded = round2(Math.max(0, Number(e.loanDeduction) || 0));
+    if (ded > 0 && e.remainingLoan > 0) {
+      counts.set(ded, (counts.get(ded) || 0) + 1);
+    }
+  }
+  if (counts.size === 0) {
+    for (const e of entries) {
+      const ded = round2(Math.max(0, Number(e.loanDeduction) || 0));
+      if (ded > 0) {
+        counts.set(ded, (counts.get(ded) || 0) + 1);
+      }
+    }
+  }
+  let bestVal = 0;
+  let bestCount = 0;
+  for (const [val, count] of counts.entries()) {
+    if (count > bestCount || (count === bestCount && val > bestVal)) {
+      bestVal = val;
+      bestCount = count;
+    }
+  }
+  return bestVal > 0 ? bestVal : round2(Math.max(0, fallback));
+}
+
+/**
+ * Updates one single period's deduction (0 = skip, partial, or extra/double)
+ * and recalculates all subsequent periods down to 0.00 while preserving
+ * earlier periods and any other previously skipped periods.
+ */
+export function recalculateLoanScheduleFromPeriod(
+  currentSchedule: LoanHistoryEntry[],
+  targetPeriodId: string,
+  newDeduction: number,
+  recordedAt: string = new Date().toISOString()
+): LoanHistoryEntry[] {
+  const cleanTarget = targetPeriodId.trim();
+  if (!cleanTarget) return currentSchedule;
+
+  const sorted = currentSchedule
+    .slice()
+    .sort(
+      (a, b) =>
+        getPeriodSortKey(a.periodId, a.salaryMonth) -
+        getPeriodSortKey(b.periodId, b.salaryMonth)
+    );
+  if (sorted.length === 0) return sorted;
+
+  const regularInst = getRegularInstallmentAmount(sorted, newDeduction);
+  const targetKey = getPeriodSortKey(cleanTarget);
+  const existingSkippedKeys = new Set(
+    sorted
+      .filter((e) => e.loanDeduction <= 0 && e.periodId.trim() !== cleanTarget)
+      .map((e) => getPeriodSortKey(e.periodId, e.salaryMonth))
+  );
+
+  const before: LoanHistoryEntry[] = [];
+  for (const entry of sorted) {
+    const key = getPeriodSortKey(entry.periodId, entry.salaryMonth);
+    if (key < targetKey) {
+      before.push({ ...entry, source: 'manual' });
+    }
+  }
+
+  let rem =
+    before.length > 0
+      ? round2(Math.max(0, before[before.length - 1].remainingLoan))
+      : round2(Math.max(0, sorted[0].totalLoan));
+
+  const targetMeta = parsePeriodIdToMonthHalf(cleanTarget);
+  const appliedDed = round2(Math.min(rem, Math.max(0, Number(newDeduction) || 0)));
+  const afterTargetRem = round2(Math.max(0, rem - appliedDed));
+
+  const result: LoanHistoryEntry[] = [
+    ...before,
+    {
+      periodId: cleanTarget,
+      salaryMonth: targetMeta?.salaryMonth,
+      totalLoan: rem,
+      loanDeduction: appliedDed,
+      remainingLoan: afterTargetRem,
+      recordedAt,
+      source: 'manual',
+    },
+  ];
+
+  rem = afterTargetRem;
+  if (rem <= 0 || regularInst <= 0) {
+    return result;
+  }
+
+  let cursorPeriodId = cleanTarget;
+  let cursorMonth = targetMeta?.salaryMonth;
+
+  while (rem > 0 && result.length < MAX_PROJECTED_INSTALLMENTS) {
+    const nextPeriod = getNextPeriodId(cursorPeriodId, cursorMonth);
+    if (!nextPeriod) break;
+    const nextKey = getPeriodSortKey(nextPeriod.periodId, nextPeriod.salaryMonth);
+    const isSkipped = existingSkippedKeys.has(nextKey);
+    const ded = isSkipped ? 0 : computeInstallmentDeduction(rem, regularInst);
+    const nextRem = round2(Math.max(0, rem - ded));
+
+    result.push({
+      periodId: nextPeriod.periodId,
+      salaryMonth: nextPeriod.salaryMonth,
+      totalLoan: rem,
+      loanDeduction: ded,
+      remainingLoan: nextRem,
+      recordedAt,
+      source: 'manual',
+    });
+
+    rem = nextRem;
+    cursorPeriodId = nextPeriod.periodId;
+    cursorMonth = nextPeriod.salaryMonth;
+  }
+
+  return result;
 }
 
 function computeInstallmentDeduction(rem: number, installmentAmount: number): number {
@@ -672,6 +798,7 @@ export function buildLoanSummary(
   // Compute all KPIs from the full schedule so past-period installments due <= today are counted as Paid
   const paidScheduleRows = scheduleRows.filter((r) => r.status === 'paid');
   const paidInstallmentsCount = paidScheduleRows.length;
+  const skippedInstallmentsCount = scheduleRows.filter((r) => r.status === 'skipped').length;
   const pendingInstallmentsCount = scheduleRows.filter((r) => r.status === 'pending').length;
   const totalDeductedAllPeriods = round2(
     paidScheduleRows.reduce((sum, r) => sum + Math.max(0, r.loanDeduction), 0)
@@ -700,6 +827,7 @@ export function buildLoanSummary(
     totalInstallmentsCount: scheduleRows.length,
     paidInstallmentsCount,
     pendingInstallmentsCount,
+    skippedInstallmentsCount,
     deductionPeriodsCount,
     openingTotalLoan,
     totalDeductedAllPeriods,
@@ -712,12 +840,14 @@ export function buildWhatsAppLoanSummaryText(
   employee: EmployeeDetails,
   ledger: LoanLedgerSummary
 ): string {
+  const skippedPart =
+    ledger.skippedInstallmentsCount > 0 ? ` | Skipped: ${ledger.skippedInstallmentsCount}` : '';
   const lines: string[] = [
     `*LOAN DEDUCTION SCHEDULE*`,
     `Name: ${employee.name || '-'}`,
     `Emp ID: ${employee.employeeId || '-'}`,
     `Total Loan: PKR ${formatCurrency(ledger.openingTotalLoan)}`,
-    `Paid: ${ledger.paidInstallmentsCount} | Pending: ${ledger.pendingInstallmentsCount}`,
+    `Paid: ${ledger.paidInstallmentsCount}${skippedPart} | Pending: ${ledger.pendingInstallmentsCount}`,
     `-----------------------------`,
   ];
 
@@ -726,7 +856,12 @@ export function buildWhatsAppLoanSummaryText(
     lines.push('No loan deduction periods recorded yet.');
   } else {
     items.forEach((row, idx) => {
-      const statusLabel = row.status === 'paid' ? 'PAID' : 'PENDING';
+      const statusLabel =
+        row.status === 'paid'
+          ? 'PAID'
+          : row.status === 'skipped'
+          ? 'SKIPPED'
+          : 'PENDING';
       const currentTag = row.isCurrent ? ' (Current)' : '';
       lines.push(
         `${idx + 1}. ${row.deductionDate}${currentTag} [${statusLabel}]: Loan ${formatCurrency(

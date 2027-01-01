@@ -17,8 +17,10 @@ import {
   parseSalaryMonth,
 } from '../utils/calendarUtils';
 import {
+  buildLoanSummary,
   generateLoanScheduleEntries,
   getPeriodSortKey,
+  recalculateLoanScheduleFromPeriod,
   upsertLoanHistoryList,
 } from '../utils/loanLedger';
 import { saveFileToDevice, type DeviceSaveResult } from '../utils/nativeFileHelper';
@@ -1232,6 +1234,95 @@ export function usePayrollStorage() {
     }
   };
 
+  const updateInstallmentDeduction = (periodId: string, newDeduction: number) => {
+    if (!activeWorkspace) return;
+    const cleanPeriodId = periodId.trim();
+    if (!cleanPeriodId) return;
+    const nowIso = new Date().toISOString();
+
+    const nextWorkspaces = workspaces.map((w) => {
+      if (w.employee.id !== activeWorkspace.employee.id) return w;
+      const baseSummary = buildLoanSummary(w, savedSlips);
+      const baseEntries: LoanHistoryEntry[] =
+        baseSummary.scheduleRows.length > 0
+          ? baseSummary.scheduleRows.map((r) => ({
+              periodId: r.periodId,
+              salaryMonth: r.salaryMonth,
+              totalLoan: r.totalLoan,
+              loanDeduction: r.loanDeduction,
+              remainingLoan: r.remainingLoan,
+              recordedAt: r.recordedAt || nowIso,
+              source: 'manual',
+            }))
+          : (w.loanHistory || []);
+
+      const nextSchedule = recalculateLoanScheduleFromPeriod(
+        baseEntries,
+        cleanPeriodId,
+        newDeduction,
+        nowIso
+      );
+      const currentPid = (w.salaryConfig.periodId || '').trim();
+      const matched = nextSchedule.find(
+        (entry) => entry.periodId.trim() === currentPid
+      );
+      const nextSalaryConfig: SalaryAndLoanConfig = {
+        ...w.salaryConfig,
+        totalLoan: matched ? matched.totalLoan : 0,
+        loanDeduction: matched ? matched.loanDeduction : 0,
+      };
+      const updatedWs: EmployeeWorkspace = {
+        ...w,
+        salaryConfig: nextSalaryConfig,
+        loanHistory: nextSchedule,
+        updatedAt: nowIso,
+      };
+      return {
+        ...updatedWs,
+        periodRecords: upsertPeriodSnapshot(
+          w.periodRecords,
+          updatedWs,
+          nowIso,
+          true
+        ),
+      };
+    });
+
+    const targetId = activeWorkspace.employee.id;
+    localStorage.setItem(STORAGE_KEY_WORKSPACES, JSON.stringify(nextWorkspaces));
+    localStorage.setItem(STORAGE_KEY_ACTIVE_ID, JSON.stringify(targetId));
+    setWorkspaces(nextWorkspaces);
+    setSavedWorkspaces(cloneWorkspaces(nextWorkspaces));
+    setSavedActiveId(targetId);
+
+    const activeAfter = nextWorkspaces.find((w) => w.employee.id === targetId);
+    if (activeAfter) {
+      const pid = (activeAfter.salaryConfig.periodId || '').trim();
+      setSavedSlips((prev) =>
+        prev.map((s) => {
+          if (
+            s.employee.id === activeAfter.employee.id &&
+            (s.salaryConfig.periodId || '').trim() === pid
+          ) {
+            return {
+              ...s,
+              savedAt: nowIso,
+              employee: { ...activeAfter.employee },
+              salaryConfig: { ...activeAfter.salaryConfig },
+              attendance: activeAfter.attendance.map((d) => ({ ...d })),
+              summary: calculatePayrollSummary(
+                activeAfter.salaryConfig,
+                activeAfter.attendance
+              ),
+            };
+          }
+          return s;
+        })
+      );
+    }
+    clearDirty();
+  };
+
   const forceSave = () => {
     try {
       const nowIso = new Date().toISOString();
@@ -1318,6 +1409,7 @@ export function usePayrollStorage() {
     upsertLoanHistoryEntry,
     deleteLoanHistoryEntry,
     replaceLoanSchedule,
+    updateInstallmentDeduction,
     exportBackupJson,
     importBackupJson,
     forceSave,

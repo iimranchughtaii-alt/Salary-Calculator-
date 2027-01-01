@@ -124,6 +124,7 @@ export default function App() {
     upsertLoanHistoryEntry,
     deleteLoanHistoryEntry,
     replaceLoanSchedule,
+    updateInstallmentDeduction,
     exportBackupJson,
     importBackupJson,
     forceSave,
@@ -583,6 +584,7 @@ export default function App() {
               onDeleteSavedSlip={deleteSavedSlip}
               onUpsertLoanHistory={upsertLoanHistoryEntry}
               onDeleteLoanHistory={deleteLoanHistoryEntry}
+              onUpdateInstallmentDeduction={updateInstallmentDeduction}
               onGoToSettings={() => runGuardedAction(() => setActiveTab('settings'))}
               onNotify={notify}
             />
