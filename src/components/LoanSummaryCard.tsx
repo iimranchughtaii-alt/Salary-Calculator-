@@ -17,6 +17,8 @@ import type { EmployeeWorkspace, SavedSlipRecord } from '../types/payroll';
 import {
   buildLoanSummary,
   buildWhatsAppLoanSummaryText,
+  formatDeductionDate,
+  previewPastPeriodLoanSchedule,
 } from '../utils/loanLedger';
 import {
   downloadLoanLedgerJpg,
@@ -66,9 +68,14 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
     [workspace, savedSlips]
   );
 
-  const manualRemainingPreview = Math.max(
-    0,
-    (Number(totalLoanInput) || 0) - (Number(deductionInput) || 0)
+  const manualSchedulePreview = useMemo(
+    () =>
+      previewPastPeriodLoanSchedule(
+        periodInput.trim(),
+        Number(totalLoanInput) || 0,
+        Number(deductionInput) || 0
+      ),
+    [periodInput, totalLoanInput, deductionInput]
   );
 
   const handleAddPeriod = (e: React.FormEvent) => {
@@ -86,7 +93,10 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
     setTotalLoanInput('');
     setDeductionInput('');
     setShowAddForm(false);
-    onNotify?.(`Added loan record for Period ${cleanPeriod} — Click Save Changes to keep it.`);
+    const dateLabel = formatDeductionDate(cleanPeriod);
+    onNotify?.(
+      `Added past loan from ${dateLabel}: ${manualSchedulePreview.paidCount} Paid · ${manualSchedulePreview.pendingCount} Pending — Click Save Changes to keep it.`
+    );
   };
 
   const handleCopySummary = async () => {
@@ -408,7 +418,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
               <input
                 type="number"
                 min={0}
-                step="100"
+                step="any"
                 required
                 value={totalLoanInput}
                 onChange={(e) => setTotalLoanInput(e.target.value)}
@@ -423,7 +433,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
               <input
                 type="number"
                 min={0}
-                step="100"
+                step="any"
                 required
                 value={deductionInput}
                 onChange={(e) => setDeductionInput(e.target.value)}
@@ -434,7 +444,16 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="font-mono text-xs text-slate-600 tabular-nums">
-              Remaining after deduction: <strong className="text-slate-900">PKR {formatCurrency(manualRemainingPreview)}</strong>
+              {manualSchedulePreview.totalInstallments > 0 ? (
+                <>
+                  Salary Date: <strong className="text-slate-900">{manualSchedulePreview.firstDeductionDate}</strong> ·{' '}
+                  <strong className="text-emerald-700">{manualSchedulePreview.paidCount} Paid</strong> ·{' '}
+                  <strong className="text-amber-700">{manualSchedulePreview.pendingCount} Pending</strong> ·{' '}
+                  Rem: <strong className="text-slate-900">PKR {formatCurrency(manualSchedulePreview.remainingBalance)}</strong>
+                </>
+              ) : (
+                'Enter Period ID, Total Loan, and Installment to preview full schedule'
+              )}
             </span>
             <button
               type="submit"

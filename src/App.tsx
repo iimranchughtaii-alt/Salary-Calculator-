@@ -538,6 +538,7 @@ export default function App() {
               onSwitchPeriod={switchPeriod}
               onStartNextCycle={handleStartNextCycle}
               onSaveSettings={forceSave}
+              onUpsertLoanHistory={upsertLoanHistoryEntry}
               onExportBackup={exportBackupJson}
               onImportBackup={(json) => {
                 if (!isValidBackupJson(json)) {

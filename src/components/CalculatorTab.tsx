@@ -30,7 +30,12 @@ import {
   getCurrentCalendarPeriodMeta,
   getDaysInSalaryMonth,
 } from '../utils/calendarUtils';
-import { buildLoanSummary } from '../utils/loanLedger';
+import {
+  buildLoanSummary,
+  buildPeriodIdFromMonthHalf,
+  formatDeductionDate,
+  previewPastPeriodLoanSchedule,
+} from '../utils/loanLedger';
 import type { DeviceSaveResult } from '../utils/nativeFileHelper';
 import { formatCurrency, formatHours } from '../utils/salaryMath';
 
@@ -56,6 +61,11 @@ interface CalculatorTabProps {
   } | null;
   onStartNextCycle: () => void;
   onSaveSettings: () => boolean;
+  onUpsertLoanHistory?: (entry: {
+    periodId: string;
+    totalLoan: number;
+    loanDeduction: number;
+  }) => void;
   onExportBackup: () => Promise<DeviceSaveResult> | DeviceSaveResult | void;
   onImportBackup: (json: string) => 'imported' | 'pending' | 'invalid';
   onNotify?: (message: string) => void;
@@ -108,6 +118,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   onSwitchPeriod,
   onStartNextCycle,
   onSaveSettings,
+  onUpsertLoanHistory,
   onExportBackup,
   onImportBackup,
   onNotify,
@@ -117,6 +128,13 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [showPasteBackup, setShowPasteBackup] = useState(false);
   const [pastedBackupJson, setPastedBackupJson] = useState('');
+  const [pastLoanMonth, setPastLoanMonth] = useState(() => {
+    const meta = getCurrentCalendarPeriodMeta();
+    return meta.salaryMonth;
+  });
+  const [pastLoanHalf, setPastLoanHalf] = useState<'first' | 'second'>('first');
+  const [pastLoanTotal, setPastLoanTotal] = useState('');
+  const [pastLoanInstallment, setPastLoanInstallment] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isDailyWages = salaryConfig.employmentType === 'daily_wages';
@@ -157,6 +175,38 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   const calendarDays = getDaysInSalaryMonth(
     salaryConfig.salaryMonth || todayMeta.salaryMonth
   );
+
+  const pastPeriodId = buildPeriodIdFromMonthHalf(pastLoanMonth, pastLoanHalf) || '';
+  const pastSalaryDate = pastPeriodId ? formatDeductionDate(pastPeriodId, pastLoanMonth) : '-';
+  const pastSchedulePreview = useMemo(
+    () =>
+      previewPastPeriodLoanSchedule(
+        pastPeriodId,
+        Number(pastLoanTotal) || 0,
+        Number(pastLoanInstallment) || 0
+      ),
+    [pastPeriodId, pastLoanTotal, pastLoanInstallment]
+  );
+
+  const handleAddPastPeriodLoan = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpsertLoanHistory || !pastPeriodId) return;
+    const totalLoan = Math.max(0, Number(pastLoanTotal) || 0);
+    const loanDeduction = Math.max(0, Number(pastLoanInstallment) || 0);
+    if (totalLoan <= 0) return;
+
+    onUpsertLoanHistory({
+      periodId: pastPeriodId,
+      totalLoan,
+      loanDeduction,
+    });
+
+    const msg = `Past loan added from ${pastSalaryDate}: ${pastSchedulePreview.paidCount} Paid · ${pastSchedulePreview.pendingCount} Pending (ends ${pastSchedulePreview.lastDeductionDate}). Tap Save & Done to keep it.`;
+    setPastLoanTotal('');
+    setPastLoanInstallment('');
+    setBackupMessage(msg);
+    onNotify?.(msg);
+  };
 
   const handleNumberChange = (
     field: keyof SalaryAndLoanConfig,
@@ -1248,7 +1298,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       <input
                         type="number"
                         min={0}
-                        step="100"
+                        step="any"
                         value={salaryConfig.totalLoan || ''}
                         onChange={(e) =>
                           handleNumberChange('totalLoan', e.target.value)
@@ -1265,7 +1315,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       <input
                         type="number"
                         min={0}
-                        step="100"
+                        step="any"
                         value={salaryConfig.loanDeduction || ''}
                         onChange={(e) =>
                           handleNumberChange('loanDeduction', e.target.value)
@@ -1371,7 +1421,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       <input
                         type="number"
                         min={0}
-                        step="100"
+                        step="any"
                         value={salaryConfig.advanceDeduction || ''}
                         onChange={(e) =>
                           handleNumberChange('advanceDeduction', e.target.value)
@@ -1388,7 +1438,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       <input
                         type="number"
                         min={0}
-                        step="100"
+                        step="any"
                         value={salaryConfig.otherDeduction || ''}
                         onChange={(e) =>
                           handleNumberChange('otherDeduction', e.target.value)
@@ -1398,6 +1448,135 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       />
                     </div>
                   </div>
+
+                  {/* Add Past Period Loan (auto-builds schedule from salary date & marks due <= today as Paid) */}
+                  {onUpsertLoanHistory && (
+                    <form
+                      onSubmit={handleAddPastPeriodLoan}
+                      className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-xs font-bold text-slate-900">
+                            Add Past Period Loan
+                          </h3>
+                          <p className="text-[11px] text-slate-600">
+                            Starts schedule from that period&apos;s salary date and marks all installments up to today as <strong>Paid</strong>.
+                          </p>
+                        </div>
+                        <span className="rounded-lg bg-white px-2 py-1 font-mono text-[11px] font-semibold text-teal-800 border border-teal-200">
+                          Salary Date: {pastSalaryDate}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="past-loan-month"
+                            className="mb-1 block text-[11px] font-medium text-slate-700"
+                          >
+                            Start Month
+                          </label>
+                          <input
+                            id="past-loan-month"
+                            type="month"
+                            required
+                            value={pastLoanMonth}
+                            onChange={(e) => setPastLoanMonth(e.target.value)}
+                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="past-loan-half"
+                            className="mb-1 block text-[11px] font-medium text-slate-700"
+                          >
+                            Salary Period
+                          </label>
+                          <select
+                            id="past-loan-half"
+                            value={pastLoanHalf}
+                            onChange={(e) =>
+                              setPastLoanHalf(e.target.value === 'second' ? 'second' : 'first')
+                            }
+                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-teal-700 focus:outline-none"
+                          >
+                            <option value="first">01–15 (Salary on 22nd)</option>
+                            <option value="second">16–30/31 (Salary on 7th next month)</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="past-loan-total"
+                            className="mb-1 block text-[11px] font-medium text-slate-700"
+                          >
+                            Total Loan Amount (PKR)
+                          </label>
+                          <input
+                            id="past-loan-total"
+                            type="number"
+                            min={1}
+                            step="any"
+                            required
+                            value={pastLoanTotal}
+                            onChange={(e) => setPastLoanTotal(e.target.value)}
+                            placeholder="40000"
+                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="past-loan-installment"
+                            className="mb-1 block text-[11px] font-medium text-slate-700"
+                          >
+                            Installment / Deduction (PKR)
+                          </label>
+                          <input
+                            id="past-loan-installment"
+                            type="number"
+                            min={0}
+                            step="any"
+                            required
+                            value={pastLoanInstallment}
+                            onChange={(e) => setPastLoanInstallment(e.target.value)}
+                            placeholder="3000"
+                            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 tabular-nums focus:border-teal-700 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {pastSchedulePreview.totalInstallments > 0 && (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] font-mono text-slate-700 space-y-0.5 tabular-nums">
+                          <div>
+                            <strong className="text-slate-900">{pastSchedulePreview.totalInstallments}</strong> installments ({pastSalaryDate} → {pastSchedulePreview.lastDeductionDate})
+                          </div>
+                          <div>
+                            <span className="font-semibold text-emerald-700">{pastSchedulePreview.paidCount} Paid</span>
+                            {' · '}
+                            <span className="font-semibold text-amber-700">{pastSchedulePreview.pendingCount} Pending</span>
+                            {' · '}
+                            <span>Remaining: PKR {formatCurrency(pastSchedulePreview.remainingBalance)}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <span className="font-mono text-[10px] text-slate-500">
+                          Period: {pastPeriodId || '-'} · View full ledger in PaySlip tab
+                        </span>
+                        <button
+                          type="submit"
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+                        >
+                          <Plus className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Add Past Period Loan</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
               )}
 

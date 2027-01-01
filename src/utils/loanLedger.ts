@@ -108,6 +108,114 @@ export function formatDeductionDate(periodId: string, salaryMonth?: string): str
   return clean;
 }
 
+export function buildPeriodIdFromMonthHalf(
+  salaryMonth: string,
+  half: 'first' | 'second'
+): string | null {
+  if (!/^\d{4}-\d{2}$/.test(salaryMonth.trim())) return null;
+  const [yStr, mStr] = salaryMonth.trim().split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (year < 1900 || month < 1 || month > 12) return null;
+  if (half === 'first') {
+    return `01-15-${pad2(month)}-${year}`;
+  }
+  const lastDay = getDaysInMonth(year, month);
+  return `16-${pad2(lastDay)}-${pad2(month)}-${year}`;
+}
+
+function computeInstallmentDeduction(rem: number, installmentAmount: number): number {
+  const leftoverAfter = round2(rem - installmentAmount);
+  return rem <= installmentAmount || (leftoverAfter > 0 && leftoverAfter < installmentAmount)
+    ? rem
+    : installmentAmount;
+}
+
+export function previewPastPeriodLoanSchedule(
+  periodId: string,
+  totalLoan: number,
+  installmentAmount: number,
+  today: Date = new Date()
+): {
+  firstDeductionDate: string;
+  totalInstallments: number;
+  paidCount: number;
+  pendingCount: number;
+  paidAmount: number;
+  remainingBalance: number;
+  lastDeductionDate: string;
+} {
+  const todayIso = getTodayIsoLocal(today);
+  const cleanTotal = round2(Math.max(0, Number(totalLoan) || 0));
+  const cleanInst = round2(Math.max(0, Number(installmentAmount) || 0));
+  const firstDeductionDate = formatDeductionDate(periodId);
+
+  if (!periodId.trim() || cleanTotal <= 0) {
+    return {
+      firstDeductionDate,
+      totalInstallments: 0,
+      paidCount: 0,
+      pendingCount: 0,
+      paidAmount: 0,
+      remainingBalance: cleanTotal,
+      lastDeductionDate: firstDeductionDate,
+    };
+  }
+
+  let rem = cleanTotal;
+  let cursorPeriodId = periodId.trim();
+  let totalInstallments = 0;
+  let paidCount = 0;
+  let pendingCount = 0;
+  let paidAmount = 0;
+  let lastDeductionDate = firstDeductionDate;
+
+  if (cleanInst <= 0) {
+    const status = resolveInstallmentStatus(0, firstDeductionDate, todayIso);
+    return {
+      firstDeductionDate,
+      totalInstallments: 1,
+      paidCount: status === 'paid' ? 1 : 0,
+      pendingCount: status === 'pending' ? 1 : 0,
+      paidAmount: 0,
+      remainingBalance: cleanTotal,
+      lastDeductionDate: firstDeductionDate,
+    };
+  }
+
+  while (rem > 0 && totalInstallments < MAX_PROJECTED_INSTALLMENTS) {
+    const ded = computeInstallmentDeduction(rem, cleanInst);
+    const nextRem = round2(Math.max(0, rem - ded));
+    const deductionDate = formatDeductionDate(cursorPeriodId);
+    const status = resolveInstallmentStatus(ded, deductionDate, todayIso);
+
+    totalInstallments += 1;
+    lastDeductionDate = deductionDate;
+    if (status === 'paid') {
+      paidCount += 1;
+      paidAmount = round2(paidAmount + ded);
+    } else {
+      pendingCount += 1;
+    }
+
+    rem = nextRem;
+    if (rem <= 0) break;
+    const nextPeriod = getNextPeriodId(cursorPeriodId);
+    if (!nextPeriod) break;
+    cursorPeriodId = nextPeriod.periodId;
+  }
+
+  return {
+    firstDeductionDate,
+    totalInstallments,
+    paidCount,
+    pendingCount,
+    paidAmount,
+    remainingBalance: round2(Math.max(0, cleanTotal - paidAmount)),
+    lastDeductionDate,
+  };
+}
+
 /**
  * Advances a biweekly periodId to the immediately following half-month period.
  */
@@ -332,15 +440,106 @@ export function buildLoanSummary(
     return a.recordedAt.localeCompare(b.recordedAt);
   });
 
-  const paidActualRows = rows.filter((r) => r.status === 'paid');
-  const totalDeductedAllPeriods = round2(
-    paidActualRows.reduce((sum, r) => sum + Math.max(0, r.loanDeduction), 0)
+  // Determine regular installment amount for gap filling & future schedule projection
+  const lastDeductingRow = [...rows].reverse().find((r) => r.loanDeduction > 0);
+  const installmentAmount = round2(
+    currentDeduction > 0
+      ? currentDeduction
+      : lastDeductingRow
+      ? lastDeductingRow.loanDeduction
+      : 0
   );
-  const deductionPeriodsCount = paidActualRows.length;
 
-  const lastPaidRow = paidActualRows[paidActualRows.length - 1];
-  // Original / cumulative principal covered across tracked history
-  const firstOpening = rows.length > 0 ? rows[0].totalLoan : currentTotalLoan;
+  // Build full installment schedule starting from the earliest recorded period down to 0.00.
+  // Any missing intermediate periods between two recorded rows are filled automatically,
+  // and every installment whose salary/deduction date is on or before today is marked Paid.
+  const scheduleRows: LoanSummaryRow[] = [];
+  let projectedCount = 0;
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    scheduleRows.push(row);
+
+    const nextRecorded = rows[i + 1];
+    if (nextRecorded && row.remainingLoan > 0 && installmentAmount > 0) {
+      const targetKey = getPeriodSortKey(nextRecorded.periodId, nextRecorded.salaryMonth);
+      let rem = row.remainingLoan;
+      let cursorPeriodId = row.periodId;
+      let cursorMonth = row.salaryMonth;
+
+      while (rem > 0 && projectedCount < MAX_PROJECTED_INSTALLMENTS) {
+        const nextPeriod = getNextPeriodId(cursorPeriodId, cursorMonth);
+        if (!nextPeriod) break;
+        const nextKey = getPeriodSortKey(nextPeriod.periodId, nextPeriod.salaryMonth);
+        if (nextKey >= targetKey) break;
+
+        const ded = computeInstallmentDeduction(rem, installmentAmount);
+        const nextRem = round2(Math.max(0, rem - ded));
+        const deductionDate = formatDeductionDate(nextPeriod.periodId, nextPeriod.salaryMonth);
+        scheduleRows.push({
+          periodId: nextPeriod.periodId,
+          salaryMonth: nextPeriod.salaryMonth,
+          totalLoan: rem,
+          loanDeduction: ded,
+          remainingLoan: nextRem,
+          recordedAt: '',
+          source: undefined,
+          isCurrent: false,
+          isProjected: true,
+          status: resolveInstallmentStatus(ded, deductionDate, todayIso),
+          deductionDate,
+        });
+        rem = nextRem;
+        cursorPeriodId = nextPeriod.periodId;
+        cursorMonth = nextPeriod.salaryMonth;
+        projectedCount += 1;
+      }
+    }
+  }
+
+  const lastRow = rows[rows.length - 1];
+  if (lastRow && lastRow.remainingLoan > 0 && installmentAmount > 0) {
+    let rem = lastRow.remainingLoan;
+    let cursorPeriodId = lastRow.periodId;
+    let cursorMonth = lastRow.salaryMonth;
+
+    while (rem > 0 && projectedCount < MAX_PROJECTED_INSTALLMENTS) {
+      const nextPeriod = getNextPeriodId(cursorPeriodId, cursorMonth);
+      if (!nextPeriod) break;
+      const ded = computeInstallmentDeduction(rem, installmentAmount);
+      const nextRem = round2(Math.max(0, rem - ded));
+      const deductionDate = formatDeductionDate(nextPeriod.periodId, nextPeriod.salaryMonth);
+      scheduleRows.push({
+        periodId: nextPeriod.periodId,
+        salaryMonth: nextPeriod.salaryMonth,
+        totalLoan: rem,
+        loanDeduction: ded,
+        remainingLoan: nextRem,
+        recordedAt: '',
+        source: undefined,
+        isCurrent: false,
+        isProjected: true,
+        status: resolveInstallmentStatus(ded, deductionDate, todayIso),
+        deductionDate,
+      });
+      rem = nextRem;
+      cursorPeriodId = nextPeriod.periodId;
+      cursorMonth = nextPeriod.salaryMonth;
+      projectedCount += 1;
+    }
+  }
+
+  // Compute all KPIs from the full schedule so past-period installments due <= today are counted as Paid
+  const paidScheduleRows = scheduleRows.filter((r) => r.status === 'paid');
+  const paidInstallmentsCount = paidScheduleRows.length;
+  const pendingInstallmentsCount = scheduleRows.filter((r) => r.status === 'pending').length;
+  const totalDeductedAllPeriods = round2(
+    paidScheduleRows.reduce((sum, r) => sum + Math.max(0, r.loanDeduction), 0)
+  );
+  const deductionPeriodsCount = paidInstallmentsCount;
+
+  const lastPaidRow = paidScheduleRows[paidScheduleRows.length - 1];
+  const firstOpening = scheduleRows.length > 0 ? scheduleRows[0].totalLoan : currentTotalLoan;
   const currentRemainingLoan = lastPaidRow
     ? lastPaidRow.remainingLoan
     : firstOpening > 0
@@ -353,56 +552,6 @@ export function buildLoanSummary(
   const denominator = totalDeductedAllPeriods + currentRemainingLoan;
   const repaidPercent =
     denominator > 0 ? Math.min(100, round2((totalDeductedAllPeriods / denominator) * 100)) : 0;
-
-  // Build full installment schedule from full loan down to 0.00
-  const scheduleRows: LoanSummaryRow[] = [...rows];
-  const lastRow = rows[rows.length - 1];
-  const lastDeductingRow = [...rows].reverse().find((r) => r.loanDeduction > 0);
-  const installmentAmount = round2(
-    currentDeduction > 0
-      ? currentDeduction
-      : lastDeductingRow
-      ? lastDeductingRow.loanDeduction
-      : 0
-  );
-
-  if (lastRow && lastRow.remainingLoan > 0 && installmentAmount > 0) {
-    let rem = lastRow.remainingLoan;
-    let cursorPeriodId = lastRow.periodId;
-    let cursorMonth = lastRow.salaryMonth;
-    let count = 0;
-
-    while (rem > 0 && count < MAX_PROJECTED_INSTALLMENTS) {
-      const nextPeriod = getNextPeriodId(cursorPeriodId, cursorMonth);
-      if (!nextPeriod) break;
-      const leftoverAfter = round2(rem - installmentAmount);
-      const ded =
-        rem <= installmentAmount || (leftoverAfter > 0 && leftoverAfter < installmentAmount)
-          ? rem
-          : installmentAmount;
-      const nextRem = round2(Math.max(0, rem - ded));
-      scheduleRows.push({
-        periodId: nextPeriod.periodId,
-        salaryMonth: nextPeriod.salaryMonth,
-        totalLoan: rem,
-        loanDeduction: ded,
-        remainingLoan: nextRem,
-        recordedAt: '',
-        source: undefined,
-        isCurrent: false,
-        isProjected: true,
-        status: 'pending',
-        deductionDate: formatDeductionDate(nextPeriod.periodId, nextPeriod.salaryMonth),
-      });
-      rem = nextRem;
-      cursorPeriodId = nextPeriod.periodId;
-      cursorMonth = nextPeriod.salaryMonth;
-      count += 1;
-    }
-  }
-
-  const paidInstallmentsCount = scheduleRows.filter((r) => r.status === 'paid').length;
-  const pendingInstallmentsCount = scheduleRows.filter((r) => r.status === 'pending').length;
 
   return {
     rows,
