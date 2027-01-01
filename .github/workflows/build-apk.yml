@@ -341,25 +341,17 @@ jobs:
           const fs = require("fs");
           const path = require("path");
           const resDir = "android/app/src/main/res";
-          const icon1024 = "public/icon-1024x1024.png";
-          const icon512 = "public/pwa-512x512.png";
           const icon192 = "public/pwa-192x192.png";
           const iconMask = "public/pwa-maskable-512x512.png";
           const splashPort = "public/splash-hd.png";
           const splashLand = "public/splash-land-hd.png";
-          if (fs.existsSync(resDir) && fs.existsSync(icon512)) {
+          if (fs.existsSync(resDir) && fs.existsSync(icon192)) {
             const densities = ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"];
             for (const d of densities) {
               const dir = path.join(resDir, d);
               fs.mkdirSync(dir, { recursive: true });
-              const baseIcon =
-                d === "mipmap-xxxhdpi" && fs.existsSync(icon1024)
-                  ? icon1024
-                  : d === "mipmap-xxhdpi"
-                  ? icon512
-                  : icon192;
-              fs.copyFileSync(baseIcon, path.join(dir, "ic_launcher.png"));
-              fs.copyFileSync(baseIcon, path.join(dir, "ic_launcher_round.png"));
+              fs.copyFileSync(icon192, path.join(dir, "ic_launcher.png"));
+              fs.copyFileSync(icon192, path.join(dir, "ic_launcher_round.png"));
               if (fs.existsSync(iconMask)) {
                 fs.copyFileSync(iconMask, path.join(dir, "ic_launcher_foreground.png"));
               }
@@ -470,28 +462,54 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           ls -lh app/build/outputs/apk/release/app-release.apk
 
-      - name: Verify Signed APK Signature & Integrity
+      - name: Verify, Align & Re-Sign APK (v1 + v2 + v3)
         run: |
-          APK="android/app/build/outputs/apk/release/app-release.apk"
-          unzip -t -q "$APK"
-          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
-            VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK")
-            echo "$VERIFY_OUT"
-            {
-              echo "### APK Signature Verification"
-              echo '```text'
-              echo "$VERIFY_OUT" | grep -E 'Verifies|Verified using|Signer #1 certificate SHA-256' || echo "$VERIFY_OUT"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          APK_IN="android/app/build/outputs/apk/release/app-release.apk"
+          APK_ALIGNED="android/app/build/outputs/apk/release/app-release-aligned.apk"
+          APK_FINAL="android/app/build/outputs/apk/release/app-release.apk"
+          KS="android/app/release-keystore.jks"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$BUILD_TOOLS_DIR" ] || [ ! -x "$BUILD_TOOLS_DIR/apksigner" ] || [ ! -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+            echo "ERROR: Android build-tools (apksigner/zipalign) not found under '$SDK_ROOT'"
+            exit 1
           fi
-          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
-            BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK" | head -n 1 || true)
-            echo "Badging: $BADGING"
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$APK_IN" "$APK_ALIGNED"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KS" \
+            --ks-type PKCS12 \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASS \
+            --key-pass env:ANDROID_KEY_PASS \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$APK_FINAL" \
+            "$APK_ALIGNED"
+          rm -f "$APK_ALIGNED"
+          unzip -t -q "$APK_FINAL"
+          "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$APK_FINAL"
+          VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_FINAL")
+          echo "$VERIFY_OUT"
+          {
+            echo "### APK Signature & Integrity Verification"
+            echo '```text'
+            echo "$VERIFY_OUT" | grep -E 'Verifies|Verified using|Signer #1 certificate SHA-256' || echo "$VERIFY_OUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_FINAL" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|testOnly)" || true)
+            echo "$BADGING"
             if [ -n "$BADGING" ]; then
-              echo "- Package Info: \`$BADGING\`" >> "$GITHUB_STEP_SUMMARY"
+              {
+                echo '```text'
+                echo "$BADGING"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
+          ls -lh "$APK_FINAL"
 
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
