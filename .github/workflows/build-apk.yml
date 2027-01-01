@@ -395,7 +395,8 @@ jobs:
             STORE_PASS="${SECRET_STORE_PASS:-PayrollRelease2026!}"
             ALIAS="${SECRET_KEY_ALIAS:-payroll}"
             KEY_PASS="${SECRET_KEY_PASS:-$STORE_PASS}"
-            keytool -list -keystore android/app/release-keystore.jks -alias "$ALIAS" -storepass "$STORE_PASS" > /dev/null
+            keytool -list -v -keystore android/app/release-keystore.jks -alias "$ALIAS" -storepass "$STORE_PASS" > android/signing-info.txt
+            SHA256=$(grep -m1 'SHA256:' android/signing-info.txt | sed 's/.*SHA256:[[:space:]]*//' || true)
             echo "ANDROID_KEYSTORE_PASS=$STORE_PASS" >> $GITHUB_ENV
             echo "ANDROID_KEY_ALIAS=$ALIAS" >> $GITHUB_ENV
             echo "ANDROID_KEY_PASS=$KEY_PASS" >> $GITHUB_ENV
@@ -403,6 +404,9 @@ jobs:
             {
               echo "### APK Update Status"
               echo "- Signed with your persistent **ANDROID_KEYSTORE_BASE64** secret."
+              if [ -n "$SHA256" ]; then
+                echo "- Signing SHA-256: \`$SHA256\`"
+              fi
               echo "- This APK can install directly **over the old APK without uninstalling** (saved data stays safe)."
             } >> "$GITHUB_STEP_SUMMARY"
           else
@@ -438,15 +442,21 @@ jobs:
           const verCode = Math.max(2, 10 + runNum);
           const p = "android/app/build.gradle";
           let g = fs.readFileSync(p, "utf8");
+          if (!/versionCode\s+\d+/.test(g)) {
+            throw new Error("Could not find versionCode in android/app/build.gradle");
+          }
           g = g.replace(/versionCode\s+\d+/, `versionCode ${verCode}`);
           g = g.replace(/versionName\s+"[^"]*"/, `versionName "${verName}"`);
           if (!g.includes("signingConfigs")) {
-            const sigBlock = `    signingConfigs {\n        release {\n            storeFile file("release-keystore.jks")\n            storePassword System.getenv("ANDROID_KEYSTORE_PASS")\n            keyAlias System.getenv("ANDROID_KEY_ALIAS")\n            keyPassword System.getenv("ANDROID_KEY_PASS")\n        }\n    }\n    buildTypes {`;
+            const sigBlock = `    signingConfigs {\n        release {\n            storeFile file("release-keystore.jks")\n            storePassword System.getenv("ANDROID_KEYSTORE_PASS")\n            keyAlias System.getenv("ANDROID_KEY_ALIAS")\n            keyPassword System.getenv("ANDROID_KEY_PASS")\n            enableV1Signing true\n            enableV2Signing true\n        }\n    }\n    buildTypes {`;
             g = g.replace(/^\s*buildTypes\s*\{/m, sigBlock);
             g = g.replace(/(buildTypes\s*\{\s*release\s*\{)/, "$1\n            signingConfig signingConfigs.release");
           }
+          if (!g.includes("signingConfig signingConfigs.release")) {
+            throw new Error("Failed to inject signingConfig signingConfigs.release into android/app/build.gradle");
+          }
           fs.writeFileSync(p, g, "utf8");
-          console.log(`Configured Android release signing, versionCode=${verCode}, versionName=${verName}`);
+          console.log(`Configured Android release signing (v1+v2), versionCode=${verCode}, versionName=${verName}`);
           '
 
       - name: Ensure Gradle Wrapper Executable
@@ -457,6 +467,29 @@ jobs:
         run: |
           ./gradlew assembleRelease --no-daemon
           ls -lh app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify Signed APK Signature & Integrity
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          unzip -t -q "$APK"
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+            VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK")
+            echo "$VERIFY_OUT"
+            {
+              echo "### APK Signature Verification"
+              echo '```text'
+              echo "$VERIFY_OUT" | grep -E 'Verifies|Verified using|Signer #1 certificate SHA-256' || echo "$VERIFY_OUT"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK" | head -n 1 || true)
+            echo "Badging: $BADGING"
+            if [ -n "$BADGING" ]; then
+              echo "- Package Info: \`$BADGING\`" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
 
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
