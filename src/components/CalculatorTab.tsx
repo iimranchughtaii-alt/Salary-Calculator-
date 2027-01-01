@@ -32,9 +32,9 @@ import {
 } from '../utils/calendarUtils';
 import {
   buildLoanSummary,
-  buildPeriodIdFromMonthHalf,
+  buildPeriodIdFromSalaryDate,
   formatDeductionDate,
-  parsePeriodIdToMonthHalf,
+  parsePeriodIdToSalaryDate,
   previewPastPeriodLoanSchedule,
 } from '../utils/loanLedger';
 import type { DeviceSaveResult } from '../utils/nativeFileHelper';
@@ -132,11 +132,16 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [showPasteBackup, setShowPasteBackup] = useState(false);
   const [pastedBackupJson, setPastedBackupJson] = useState('');
-  const [loanStartMonth, setLoanStartMonth] = useState(() => {
+  const [loanSalaryMonth, setLoanSalaryMonth] = useState(() => {
     const meta = getCurrentCalendarPeriodMeta();
-    return meta.salaryMonth;
+    const initial = parsePeriodIdToSalaryDate(meta.periodId, meta.salaryMonth);
+    return initial?.salaryMonth || meta.salaryMonth;
   });
-  const [loanStartHalf, setLoanStartHalf] = useState<'first' | 'second'>('first');
+  const [loanSalaryDay, setLoanSalaryDay] = useState<7 | 22>(() => {
+    const meta = getCurrentCalendarPeriodMeta();
+    const initial = parsePeriodIdToSalaryDate(meta.periodId, meta.salaryMonth);
+    return initial?.salaryDay || 22;
+  });
   const [loanTotalInput, setLoanTotalInput] = useState('');
   const [loanInstallmentInput, setLoanInstallmentInput] = useState('');
   const [loanFormDirty, setLoanFormDirty] = useState(false);
@@ -189,11 +194,12 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
         : null;
     const anchorPeriodId = earliestHistory?.periodId || salaryConfig.periodId || '';
     const anchorMonth = earliestHistory?.salaryMonth || salaryConfig.salaryMonth;
-    const parsed = parsePeriodIdToMonthHalf(anchorPeriodId, anchorMonth);
+    const parsed = parsePeriodIdToSalaryDate(anchorPeriodId, anchorMonth);
     const meta = getCurrentCalendarPeriodMeta();
+    const fallback = parsePeriodIdToSalaryDate(meta.periodId, meta.salaryMonth);
 
-    setLoanStartMonth(parsed?.salaryMonth || meta.salaryMonth);
-    setLoanStartHalf(parsed?.half || meta.half);
+    setLoanSalaryMonth(parsed?.salaryMonth || fallback?.salaryMonth || meta.salaryMonth);
+    setLoanSalaryDay(parsed?.salaryDay || fallback?.salaryDay || 22);
     const initialTotal = earliestHistory
       ? earliestHistory.totalLoan
       : Math.max(0, salaryConfig.totalLoan || 0);
@@ -205,8 +211,8 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
     setLoanFormDirty(false);
   }, [activeWindow, employee.id]);
 
-  const loanPeriodId = buildPeriodIdFromMonthHalf(loanStartMonth, loanStartHalf) || '';
-  const loanSalaryDate = loanPeriodId ? formatDeductionDate(loanPeriodId, loanStartMonth) : '-';
+  const loanPeriodId = buildPeriodIdFromSalaryDate(loanSalaryMonth, loanSalaryDay) || '';
+  const loanSalaryDate = loanPeriodId ? formatDeductionDate(loanPeriodId) : '-';
   const loanSchedulePreview = useMemo(
     () =>
       previewPastPeriodLoanSchedule(
@@ -1360,29 +1366,29 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                           Loan Schedule
                         </h3>
                         <p className="text-[11px] text-slate-600">
-                          Builds your full schedule from the start salary date down to 0.00. Installments due up to today are marked <strong>Paid</strong> automatically.
+                          Select the 1st installment salary date (7th or 22nd) — period auto-selects and builds schedule down to 0.00. Due installments up to today are marked <strong>Paid</strong>.
                         </p>
                       </div>
                       <span className="rounded-lg bg-white px-2.5 py-1 font-mono text-[11px] font-semibold text-teal-800 border border-teal-200">
-                        Salary Date: {loanSalaryDate}
+                        Auto Period: {loanPeriodId || '-'}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label
-                          htmlFor="loan-start-month"
+                          htmlFor="loan-salary-month"
                           className="mb-1 block text-[11px] font-medium text-slate-700"
                         >
-                          Start Month
+                          1st Installment Salary Month
                         </label>
                         <input
-                          id="loan-start-month"
+                          id="loan-salary-month"
                           type="month"
                           required
-                          value={loanStartMonth}
+                          value={loanSalaryMonth}
                           onChange={(e) => {
-                            setLoanStartMonth(e.target.value);
+                            setLoanSalaryMonth(e.target.value);
                             setLoanFormDirty(true);
                           }}
                           className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
@@ -1390,26 +1396,41 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       </div>
 
                       <div>
-                        <label
-                          htmlFor="loan-start-half"
-                          className="mb-1 block text-[11px] font-medium text-slate-700"
+                        <span className="mb-1 block text-[11px] font-medium text-slate-700">
+                          1st Installment Salary Date
+                        </span>
+                        <div
+                          role="group"
+                          aria-label="1st Installment Salary Date"
+                          className="grid grid-cols-2 gap-2"
                         >
-                          Salary Period
-                        </label>
-                        <select
-                          id="loan-start-half"
-                          value={loanStartHalf}
-                          onChange={(e) => {
-                            setLoanStartHalf(
-                              e.target.value === 'second' ? 'second' : 'first'
+                          {([7, 22] as const).map((day) => {
+                            const selected = loanSalaryDay === day;
+                            const dayLabel = day === 7 ? '07' : '22';
+                            const monthLabel =
+                              loanSalaryMonth && /^\d{4}-\d{2}$/.test(loanSalaryMonth)
+                                ? `${dayLabel}-${loanSalaryMonth.slice(5, 7)}-${loanSalaryMonth.slice(0, 4)}`
+                                : dayLabel;
+                            return (
+                              <button
+                                key={day}
+                                type="button"
+                                onClick={() => {
+                                  setLoanSalaryDay(day);
+                                  setLoanFormDirty(true);
+                                }}
+                                aria-pressed={selected}
+                                className={`min-h-[44px] rounded-xl border px-2.5 py-2 font-mono text-xs font-bold tabular-nums transition-colors ${
+                                  selected
+                                    ? 'border-teal-700 bg-teal-700 text-white shadow-sm'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-teal-400 hover:bg-teal-50/60'
+                                }`}
+                              >
+                                {monthLabel}
+                              </button>
                             );
-                            setLoanFormDirty(true);
-                          }}
-                          className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-teal-700 focus:outline-none"
-                        >
-                          <option value="first">01–15 (Salary on 22nd)</option>
-                          <option value="second">16–30/31 (Salary on 7th next month)</option>
-                        </select>
+                          })}
+                        </div>
                       </div>
 
                       <div>

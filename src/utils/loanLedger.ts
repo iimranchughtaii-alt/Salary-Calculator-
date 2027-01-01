@@ -150,6 +150,50 @@ export function parsePeriodIdToMonthHalf(
   return null;
 }
 
+/**
+ * Converts a 1st-installment salary payout date (7th or 22nd of payoutMonth)
+ * into its corresponding biweekly period ID:
+ * - 22-MM-YYYY -> "01-15-MM-YYYY" (same month)
+ * - 07-MM-YYYY -> "16-LAST-PREV_MM-PREV_YYYY" (previous month)
+ */
+export function buildPeriodIdFromSalaryDate(
+  payoutMonth: string,
+  payoutDay: 7 | 22
+): string | null {
+  if (!/^\d{4}-\d{2}$/.test(payoutMonth.trim())) return null;
+  const [yStr, mStr] = payoutMonth.trim().split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (year < 1900 || month < 1 || month > 12) return null;
+
+  if (payoutDay === 22) {
+    return `01-15-${pad2(month)}-${year}`;
+  }
+
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevYear = month === 1 ? year - 1 : year;
+  const lastDay = getDaysInMonth(prevYear, prevMonth);
+  return `16-${pad2(lastDay)}-${pad2(prevMonth)}-${prevYear}`;
+}
+
+/**
+ * Converts a biweekly period ID back into its salary payout month (YYYY-MM)
+ * and payout day (7 or 22).
+ */
+export function parsePeriodIdToSalaryDate(
+  periodId: string,
+  fallbackMonth?: string
+): { salaryMonth: string; salaryDay: 7 | 22 } | null {
+  const formatted = formatDeductionDate(periodId, fallbackMonth);
+  const match = formatted.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (!match) return null;
+  const [, dd, mm, yyyy] = match;
+  return {
+    salaryMonth: `${yyyy}-${mm}`,
+    salaryDay: dd === '07' ? 7 : 22,
+  };
+}
+
 export function generateLoanScheduleEntries(
   startPeriodId: string,
   totalLoan: number,

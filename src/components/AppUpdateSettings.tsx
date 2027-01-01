@@ -4,7 +4,6 @@ import {
   Download,
   ExternalLink,
   RefreshCw,
-  ShieldCheck,
 } from 'lucide-react';
 import { useAppUpdate } from '../hooks/useAppUpdate';
 
@@ -41,9 +40,7 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
   } = useAppUpdate();
 
   const isChecking = status === 'checking' || status === 'updating';
-  const displayUpdateLink =
-    resolvedUpdateLink ||
-    (typeof window !== 'undefined' && !isNative ? window.location.origin : '');
+  const displayUpdateLink = resolvedUpdateLink || '';
 
   const handleCheck = async () => {
     const res = await checkForUpdate();
@@ -189,14 +186,6 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
             </a>
           )}
         </div>
-      </div>
-
-      {/* In-Place APK Update Note */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3.5 py-3 text-[11px] leading-relaxed text-emerald-950">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-        <p>
-          <strong>Install APK updates without uninstalling:</strong> Save your signing keystore once in GitHub Secrets (<code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[10px]">ANDROID_KEYSTORE_BASE64</code>). Every new APK will then install directly over the old app and keep all your records. You can also install via Chrome for automatic updates.
-        </p>
       </div>
     </section>
   );

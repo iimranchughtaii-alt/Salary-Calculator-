@@ -37,8 +37,10 @@ const PREFS_STORAGE_KEY = 'payroll_update_prefs_v1';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0';
 const APP_BUILD = typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : '';
 const APP_BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
+const FALLBACK_GITHUB_REPO = 'iimranchughtaii-alt/Salary-Calculator-';
 const DEFAULT_GITHUB_REPO =
-  typeof __GITHUB_REPO__ !== 'undefined' ? __GITHUB_REPO__.trim() : '';
+  (typeof __GITHUB_REPO__ !== 'undefined' ? __GITHUB_REPO__.trim() : '') ||
+  FALLBACK_GITHUB_REPO;
 
 function isNativeApp(): boolean {
   try {
@@ -132,7 +134,7 @@ function normalizeExternalUrl(input: string): string | null {
   if (!clean) return null;
   if (/^https?:\/\//i.test(clean)) return clean;
   const repo = parseGitHubRepo(clean);
-  if (repo) return `https://github.com/${repo}/releases`;
+  if (repo) return `https://github.com/${repo}/releases/latest`;
   return null;
 }
 

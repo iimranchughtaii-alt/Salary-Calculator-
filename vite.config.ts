@@ -200,12 +200,16 @@ export default defineConfig(() => {
     ? (JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8')) as { version?: string }).version || '1.0.0'
     : '1.0.0';
   const buildNumber = (process.env.VITE_APP_BUILD_NUMBER || '').trim();
+  const baseParts = pkgVersion.split('.');
+  const effectiveVersion = buildNumber
+    ? `${baseParts[0] || '1'}.${baseParts[1] || '0'}.${buildNumber}`
+    : pkgVersion;
   const githubRepo = (process.env.VITE_GITHUB_REPO || '').trim();
   const buildTime = new Date().toISOString();
 
   return {
     define: {
-      __APP_VERSION__: JSON.stringify(pkgVersion),
+      __APP_VERSION__: JSON.stringify(effectiveVersion),
       __APP_BUILD__: JSON.stringify(buildNumber),
       __BUILD_TIME__: JSON.stringify(buildTime),
       __GITHUB_REPO__: JSON.stringify(githubRepo),
@@ -215,7 +219,7 @@ export default defineConfig(() => {
       tailwindcss(),
       disabledHmrGuardPlugin(),
       legacyWebViewCssPlugin(),
-      versionJsonPlugin(pkgVersion, buildNumber, buildTime, githubRepo),
+      versionJsonPlugin(effectiveVersion, buildNumber, buildTime, githubRepo),
       VitePWA({
         registerType: 'prompt',
         includeAssets: [

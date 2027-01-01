@@ -437,8 +437,10 @@ jobs:
           node -e '
           const fs = require("fs");
           const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-          const verName = pkg.version || "1.2.0";
+          const baseParts = String(pkg.version || "1.2.0").split(".");
+          const majorMinor = `${baseParts[0] || "1"}.${baseParts[1] || "2"}`;
           const runNum = Math.max(1, parseInt(process.env.GITHUB_RUN_NUMBER || "1", 10) || 1);
+          const verName = `${majorMinor}.${runNum}`;
           const verCode = Math.max(2, 10 + runNum);
           const p = "android/app/build.gradle";
           let g = fs.readFileSync(p, "utf8");
@@ -512,7 +514,7 @@ jobs:
       - name: Prepare Release Tag for Direct In-App Update
         if: github.event_name != 'pull_request'
         run: |
-          VER=$(node -p "require('./package.json').version || '1.2.0'")
+          VER=$(node -p "const p = String(require('./package.json').version || '1.2.0').split('.'); const r = Math.max(1, parseInt(process.env.GITHUB_RUN_NUMBER || '1', 10) || 1); (p[0] || '1') + '.' + (p[1] || '2') + '.' + r")
           echo "RELEASE_TAG=v${VER}-b${GITHUB_RUN_NUMBER}" >> $GITHUB_ENV
           echo "RELEASE_NAME=Payroll v${VER} (Build #${GITHUB_RUN_NUMBER})" >> $GITHUB_ENV
 
