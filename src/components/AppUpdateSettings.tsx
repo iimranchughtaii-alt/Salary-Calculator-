@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   CheckCircle2,
   Download,
@@ -36,27 +36,18 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
     prefs,
     resolvedUpdateLink,
     setAutoUpdate,
-    setApkUpdateUrl,
     checkForUpdate,
     applyUpdate,
   } = useAppUpdate();
 
-  const [urlDraft, setUrlDraft] = useState(prefs.apkUpdateUrl || defaultGithubRepo);
-  const [urlSaved, setUrlSaved] = useState(false);
-
   const isChecking = status === 'checking' || status === 'updating';
+  const displayUpdateLink =
+    resolvedUpdateLink ||
+    (typeof window !== 'undefined' && !isNative ? window.location.origin : '');
 
   const handleCheck = async () => {
     const res = await checkForUpdate();
     onNotify?.(res.message);
-  };
-
-  const handleSaveUrl = (e: React.FormEvent) => {
-    e.preventDefault();
-    setApkUpdateUrl(urlDraft.trim());
-    setUrlSaved(true);
-    onNotify?.(urlDraft.trim() ? 'Update link saved.' : 'Update link cleared.');
-    window.setTimeout(() => setUrlSaved(false), 2000);
   };
 
   return (
@@ -167,51 +158,38 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
         </button>
       </div>
 
-      {/* Auto-Linked APK / GitHub Release Update Source */}
-      <form onSubmit={handleSaveUrl} className="space-y-2">
+      {/* Fixed Read-Only Update Link (Non-Editable) */}
+      <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <label
-            htmlFor="apk-update-url-input"
-            className="block text-xs font-semibold text-slate-800"
-          >
-            APK Update Source (GitHub)
-          </label>
+          <span className="block text-xs font-semibold text-slate-800">
+            Update Link
+          </span>
           {defaultGithubRepo && (
             <span className="text-[11px] font-medium text-emerald-700">
               Auto-saved in APK
             </span>
           )}
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <input
-            id="apk-update-url-input"
-            type="text"
-            value={urlDraft}
-            onChange={(e) => setUrlDraft(e.target.value)}
-            placeholder="owner/repo or https://.../version.json"
-            className="min-h-[42px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none"
-          />
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="submit"
-              className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-200 bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+          <span
+            className="min-w-0 flex-1 select-all break-all font-mono text-[11px] leading-snug text-slate-700"
+            aria-readonly="true"
+          >
+            {displayUpdateLink || 'Linked automatically when built on GitHub Actions'}
+          </span>
+          {displayUpdateLink && (
+            <a
+              href={displayUpdateLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 transition-colors whitespace-nowrap"
             >
-              {urlSaved ? 'Saved' : 'Save Link'}
-            </button>
-            {resolvedUpdateLink && (
-              <a
-                href={resolvedUpdateLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-50 transition-colors"
-              >
-                <span>Open</span>
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
-          </div>
+              <span>Open</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
         </div>
-      </form>
+      </div>
 
       {/* In-Place APK Update Note */}
       <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3.5 py-3 text-[11px] leading-relaxed text-emerald-950">
