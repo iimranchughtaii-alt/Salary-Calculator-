@@ -361,7 +361,7 @@ export async function buildLoanLedgerJpg(
         ? '#F0FDFA'
         : row.remainingLoan === 0
         ? '#ECFDF5'
-        : row.isProjected
+        : !isPaid
         ? '#FFFBEB'
         : rIdx % 2 === 1
         ? '#F8FAFC'
@@ -839,7 +839,7 @@ export function buildLoanLedgerPdf(
         doc.setFillColor(240, 253, 250);
       } else if (row.remainingLoan === 0) {
         doc.setFillColor(236, 253, 245);
-      } else if (row.isProjected) {
+      } else if (!isPaid) {
         doc.setFillColor(255, 251, 235);
       } else if (idx % 2 === 1) {
         doc.setFillColor(248, 250, 252);

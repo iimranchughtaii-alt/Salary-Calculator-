@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { AttendanceTab } from './components/AttendanceTab';
+import { AppUpdateSettings } from './components/AppUpdateSettings';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
@@ -512,6 +513,7 @@ export default function App() {
             />
           )}
           {activeTab === 'settings' && <PWAInstallButton variant="section" />}
+          {activeTab === 'settings' && <AppUpdateSettings onNotify={notify} />}
 
           {activeTab === 'slip' && (
             <SalarySlipTab

@@ -470,7 +470,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                   className={`py-3 space-y-1.5 ${
                     row.isCurrent
                       ? 'bg-teal-50/40 -mx-2 px-2 rounded-lg'
-                      : row.isProjected
+                      : !isPaid
                       ? 'opacity-90'
                       : ''
                   }`}
@@ -565,7 +565,7 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                           ? 'bg-teal-50/50'
                           : row.remainingLoan === 0
                           ? 'bg-emerald-50/40'
-                          : row.isProjected
+                          : !isPaid
                           ? 'bg-amber-50/20 hover:bg-amber-50/40'
                           : 'hover:bg-slate-50/70'
                       }

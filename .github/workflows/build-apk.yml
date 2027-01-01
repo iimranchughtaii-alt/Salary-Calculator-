@@ -1,4 +1,4 @@
-name: Build Signed Android APK & Play Store AAB
+name: Build Signed Android APK
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-android-release:
-    name: Build Signed Release APK & Play Store AAB
+    name: Build Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -36,6 +36,7 @@ jobs:
       - name: Build Web Bundle
         env:
           VITE_IS_NATIVE_BUILD: 'true'
+          VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           npm run build
           rm -rf dist/assets/aistudio
@@ -386,12 +387,20 @@ jobs:
           SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > android/app/release-keystore.jks
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 --decode > android/app/release-keystore.jks
             STORE_PASS="${SECRET_STORE_PASS:-PayrollRelease2026!}"
+            ALIAS="${SECRET_KEY_ALIAS:-payroll}"
+            KEY_PASS="${SECRET_KEY_PASS:-$STORE_PASS}"
+            keytool -list -keystore android/app/release-keystore.jks -alias "$ALIAS" -storepass "$STORE_PASS" > /dev/null
             echo "ANDROID_KEYSTORE_PASS=$STORE_PASS" >> $GITHUB_ENV
-            echo "ANDROID_KEY_ALIAS=${SECRET_KEY_ALIAS:-payroll}" >> $GITHUB_ENV
-            echo "ANDROID_KEY_PASS=${SECRET_KEY_PASS:-$STORE_PASS}" >> $GITHUB_ENV
+            echo "ANDROID_KEY_ALIAS=$ALIAS" >> $GITHUB_ENV
+            echo "ANDROID_KEY_PASS=$KEY_PASS" >> $GITHUB_ENV
             echo "AUTO_GENERATED_KEYSTORE=false" >> $GITHUB_ENV
+            {
+              echo "### APK Update Status"
+              echo "- Signed with your persistent **ANDROID_KEYSTORE_BASE64** secret."
+              echo "- This APK can install directly **over the old APK without uninstalling** (saved data stays safe)."
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             PASS="PayrollRelease2026!"
             keytool -genkeypair -v \
@@ -407,6 +416,12 @@ jobs:
             echo "ANDROID_KEY_ALIAS=payroll" >> $GITHUB_ENV
             echo "ANDROID_KEY_PASS=$PASS" >> $GITHUB_ENV
             echo "AUTO_GENERATED_KEYSTORE=true" >> $GITHUB_ENV
+            {
+              echo "### APK Update Warning (One-Time Setup Needed)"
+              echo "- No **ANDROID_KEYSTORE_BASE64** secret was found, so a temporary signing key was generated."
+              echo "- Download the **release-keystore-backup** artifact once, open **release-keystore.base64.txt**, and save its text in GitHub **Settings -> Secrets and variables -> Actions -> ANDROID_KEYSTORE_BASE64**."
+              echo "- After that one-time step, every future APK will update smoothly over the old APK without uninstalling."
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Configure Release Signing & Version in Gradle
@@ -433,24 +448,17 @@ jobs:
       - name: Ensure Gradle Wrapper Executable
         run: chmod +x android/gradlew
 
-      - name: Build Signed Release APK & Play Store AAB
+      - name: Build Signed Release APK
         working-directory: android
         run: |
-          ./gradlew assembleRelease bundleRelease --no-daemon
-          ls -lh app/build/outputs/apk/release/app-release.apk app/build/outputs/bundle/release/app-release.aab
+          ./gradlew assembleRelease --no-daemon
+          ls -lh app/build/outputs/apk/release/app-release.apk
 
       - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
           name: payroll-release-signed-apk
           path: android/app/build/outputs/apk/release/app-release.apk
-          retention-days: 30
-
-      - name: Upload Google Play Store AAB Bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: payroll-playstore-aab
-          path: android/app/build/outputs/bundle/release/app-release.aab
           retention-days: 30
 
       - name: Upload Auto-Generated Keystore & SHA-256

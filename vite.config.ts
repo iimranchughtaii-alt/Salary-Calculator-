@@ -166,23 +166,50 @@ function legacyWebViewCssPlugin(): Plugin {
   };
 }
 
+function versionJsonPlugin(version: string, buildNumber: string, buildTime: string): Plugin {
+  return {
+    name: 'emit-version-json',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(
+          {
+            version,
+            buildNumber: buildNumber || null,
+            buildTime,
+          },
+          null,
+          2
+        ),
+      });
+    },
+  };
+}
+
 export default defineConfig(() => {
   const pkgJsonPath = path.resolve(rootDirPath, 'package.json');
   const pkgVersion = fs.existsSync(pkgJsonPath)
     ? (JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8')) as { version?: string }).version || '1.0.0'
     : '1.0.0';
+  const buildNumber = (process.env.VITE_APP_BUILD_NUMBER || '').trim();
+  const buildTime = new Date().toISOString();
 
   return {
     define: {
       __APP_VERSION__: JSON.stringify(pkgVersion),
+      __APP_BUILD__: JSON.stringify(buildNumber),
+      __BUILD_TIME__: JSON.stringify(buildTime),
     },
     plugins: [
       react(),
       tailwindcss(),
       disabledHmrGuardPlugin(),
       legacyWebViewCssPlugin(),
+      versionJsonPlugin(pkgVersion, buildNumber, buildTime),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'apple-touch-icon.png',
           'icon.svg',
@@ -252,7 +279,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
           globIgnores: ['assets/aistudio/**'],
-          navigateFallbackDenylist: [/^\/privacy\.html$/],
+          navigateFallbackDenylist: [/^\/privacy\.html$/, /^\/version\.json$/],
         },
         devOptions: {
           enabled: process.env.DISABLE_HMR !== 'true',

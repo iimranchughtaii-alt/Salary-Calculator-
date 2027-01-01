@@ -41,6 +41,36 @@ function getDaysInMonth(year: number, month1Based: number): number {
   return new Date(year, month1Based, 0).getDate();
 }
 
+function getTodayIsoLocal(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+function parseDeductionDateToIso(deductionDate: string): string | null {
+  const match = deductionDate.trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (!match) return null;
+  const [, dd, mm, yyyy] = match;
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function isDeductionDateDueOrPast(
+  deductionDate: string,
+  todayIso: string = getTodayIsoLocal()
+): boolean {
+  const dateIso = parseDeductionDateToIso(deductionDate);
+  if (!dateIso) return false;
+  return dateIso <= todayIso;
+}
+
+function resolveInstallmentStatus(
+  loanDeduction: number,
+  deductionDate: string,
+  todayIso: string
+): LoanRowStatus {
+  return loanDeduction > 0 && isDeductionDateDueOrPast(deductionDate, todayIso)
+    ? 'paid'
+    : 'pending';
+}
+
 /**
  * Computes the salary/deduction payout date from a biweekly period ID:
  * - Period 01-15-MM-YYYY -> paid on 22nd of the SAME month: "22-MM-YYYY"
@@ -176,8 +206,10 @@ export function upsertLoanHistoryList(
 
 export function buildLoanSummary(
   workspace: EmployeeWorkspace,
-  savedSlips: SavedSlipRecord[] = []
+  savedSlips: SavedSlipRecord[] = [],
+  today: Date = new Date()
 ): LoanLedgerSummary {
+  const todayIso = getTodayIsoLocal(today);
   const byPeriod = new Map<string, LoanSummaryRow>();
   const empId = workspace.employee.id;
 
@@ -194,6 +226,7 @@ export function buildLoanSummary(
     const loanDeduction = round2(Math.max(0, Number(slip.salaryConfig.loanDeduction) || 0));
     if (totalLoan <= 0 && loanDeduction <= 0) continue;
 
+    const deductionDate = formatDeductionDate(periodKey, slip.salaryConfig.salaryMonth);
     byPeriod.set(periodKey, {
       periodId: periodKey,
       salaryMonth: slip.salaryConfig.salaryMonth,
@@ -204,8 +237,8 @@ export function buildLoanSummary(
       source: 'slip',
       isCurrent: false,
       isProjected: false,
-      status: loanDeduction > 0 ? 'paid' : 'pending',
-      deductionDate: formatDeductionDate(periodKey, slip.salaryConfig.salaryMonth),
+      status: resolveInstallmentStatus(loanDeduction, deductionDate, todayIso),
+      deductionDate,
     });
   }
 
@@ -218,6 +251,7 @@ export function buildLoanSummary(
     if (totalLoan <= 0 && loanDeduction <= 0) continue;
 
     const salaryMonth = snap.salaryMonth || snap.salaryConfig.salaryMonth;
+    const deductionDate = formatDeductionDate(periodKey, salaryMonth);
     byPeriod.set(periodKey, {
       periodId: periodKey,
       salaryMonth,
@@ -228,8 +262,8 @@ export function buildLoanSummary(
       source: 'saved',
       isCurrent: false,
       isProjected: false,
-      status: loanDeduction > 0 ? 'paid' : 'pending',
-      deductionDate: formatDeductionDate(periodKey, salaryMonth),
+      status: resolveInstallmentStatus(loanDeduction, deductionDate, todayIso),
+      deductionDate,
     });
   }
 
@@ -239,6 +273,7 @@ export function buildLoanSummary(
     if (!periodKey) continue;
     const totalLoan = round2(Math.max(0, Number(item.totalLoan) || 0));
     const loanDeduction = round2(Math.max(0, Number(item.loanDeduction) || 0));
+    const deductionDate = formatDeductionDate(periodKey, item.salaryMonth);
     byPeriod.set(periodKey, {
       ...item,
       periodId: periodKey,
@@ -247,8 +282,8 @@ export function buildLoanSummary(
       remainingLoan: round2(Math.max(0, Number(item.remainingLoan) || 0)),
       isCurrent: false,
       isProjected: false,
-      status: loanDeduction > 0 ? 'paid' : 'pending',
-      deductionDate: formatDeductionDate(periodKey, item.salaryMonth),
+      status: resolveInstallmentStatus(loanDeduction, deductionDate, todayIso),
+      deductionDate,
     });
   }
 
@@ -261,6 +296,10 @@ export function buildLoanSummary(
   if (currentPeriodKey && (currentTotalLoan > 0 || currentDeduction > 0 || byPeriod.has(currentPeriodKey))) {
     const existing = byPeriod.get(currentPeriodKey);
     if (currentTotalLoan > 0 || currentDeduction > 0) {
+      const deductionDate = formatDeductionDate(
+        currentPeriodKey,
+        workspace.salaryConfig.salaryMonth
+      );
       byPeriod.set(currentPeriodKey, {
         periodId: currentPeriodKey,
         salaryMonth: workspace.salaryConfig.salaryMonth,
@@ -271,19 +310,17 @@ export function buildLoanSummary(
         source: existing?.source || 'saved',
         isCurrent: true,
         isProjected: false,
-        status: currentDeduction > 0 ? 'paid' : 'pending',
-        deductionDate: formatDeductionDate(
-          currentPeriodKey,
-          workspace.salaryConfig.salaryMonth
-        ),
+        status: resolveInstallmentStatus(currentDeduction, deductionDate, todayIso),
+        deductionDate,
       });
     } else if (existing) {
+      const deductionDate = formatDeductionDate(currentPeriodKey, existing.salaryMonth);
       byPeriod.set(currentPeriodKey, {
         ...existing,
         isCurrent: true,
         isProjected: false,
-        status: existing.loanDeduction > 0 ? 'paid' : 'pending',
-        deductionDate: formatDeductionDate(currentPeriodKey, existing.salaryMonth),
+        status: resolveInstallmentStatus(existing.loanDeduction, deductionDate, todayIso),
+        deductionDate,
       });
     }
   }
@@ -295,21 +332,21 @@ export function buildLoanSummary(
     return a.recordedAt.localeCompare(b.recordedAt);
   });
 
+  const paidActualRows = rows.filter((r) => r.status === 'paid');
   const totalDeductedAllPeriods = round2(
-    rows.reduce((sum, r) => sum + Math.max(0, r.loanDeduction), 0)
+    paidActualRows.reduce((sum, r) => sum + Math.max(0, r.loanDeduction), 0)
   );
-  const deductionPeriodsCount = rows.filter((r) => r.loanDeduction > 0).length;
+  const deductionPeriodsCount = paidActualRows.length;
 
-  const latestRow = rows[rows.length - 1];
-  const currentRemainingLoan =
-    currentTotalLoan > 0 || currentDeduction > 0
-      ? currentRemaining
-      : latestRow
-      ? latestRow.remainingLoan
-      : 0;
-
+  const lastPaidRow = paidActualRows[paidActualRows.length - 1];
   // Original / cumulative principal covered across tracked history
   const firstOpening = rows.length > 0 ? rows[0].totalLoan : currentTotalLoan;
+  const currentRemainingLoan = lastPaidRow
+    ? lastPaidRow.remainingLoan
+    : firstOpening > 0
+    ? firstOpening
+    : currentTotalLoan;
+
   const cumulativeTotal = round2(totalDeductedAllPeriods + currentRemainingLoan);
   const openingTotalLoan = round2(Math.max(firstOpening, cumulativeTotal, currentTotalLoan));
 
