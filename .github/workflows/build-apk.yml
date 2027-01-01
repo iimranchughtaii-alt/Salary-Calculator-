@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android-release:
     name: Build Signed Release APK
@@ -37,6 +40,7 @@ jobs:
         env:
           VITE_IS_NATIVE_BUILD: 'true'
           VITE_APP_BUILD_NUMBER: ${{ github.run_number }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: |
           npm run build
           rm -rf dist/assets/aistudio
@@ -471,3 +475,20 @@ jobs:
             android/release-keystore.base64.txt
             android/signing-info.txt
           retention-days: 30
+
+      - name: Prepare Release Tag for Direct In-App Update
+        if: github.event_name != 'pull_request'
+        run: |
+          VER=$(node -p "require('./package.json').version || '1.2.0'")
+          echo "RELEASE_TAG=v${VER}-b${GITHUB_RUN_NUMBER}" >> $GITHUB_ENV
+          echo "RELEASE_NAME=Payroll v${VER} (Build #${GITHUB_RUN_NUMBER})" >> $GITHUB_ENV
+
+      - name: Publish Latest APK Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_NAME }}
+          files: android/app/build/outputs/apk/release/app-release.apk
+          make_latest: true
+          generate_release_notes: true

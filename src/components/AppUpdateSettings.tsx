@@ -31,6 +31,7 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
     message,
     appVersion,
     appBuild,
+    defaultGithubRepo,
     isNative,
     prefs,
     resolvedUpdateLink,
@@ -40,7 +41,7 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
     applyUpdate,
   } = useAppUpdate();
 
-  const [urlDraft, setUrlDraft] = useState(prefs.apkUpdateUrl);
+  const [urlDraft, setUrlDraft] = useState(prefs.apkUpdateUrl || defaultGithubRepo);
   const [urlSaved, setUrlSaved] = useState(false);
 
   const isChecking = status === 'checking' || status === 'updating';
@@ -134,10 +135,10 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
       <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3">
         <div>
           <div className="text-xs font-semibold text-slate-900">
-            Auto-Update (Web / Chrome App)
+            Auto-Check &amp; Update
           </div>
           <p className="text-[11px] text-slate-500">
-            Automatically apply new updates without uninstalling or losing saved data.
+            Automatically detects new GitHub APK releases and Web updates when online.
           </p>
         </div>
         <button
@@ -166,14 +167,21 @@ export const AppUpdateSettings: React.FC<AppUpdateSettingsProps> = ({ onNotify }
         </button>
       </div>
 
-      {/* Optional APK / GitHub Release Update Source */}
+      {/* Auto-Linked APK / GitHub Release Update Source */}
       <form onSubmit={handleSaveUrl} className="space-y-2">
-        <label
-          htmlFor="apk-update-url-input"
-          className="block text-xs font-semibold text-slate-800"
-        >
-          APK Update Source (Optional)
-        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor="apk-update-url-input"
+            className="block text-xs font-semibold text-slate-800"
+          >
+            APK Update Source (GitHub)
+          </label>
+          {defaultGithubRepo && (
+            <span className="text-[11px] font-medium text-emerald-700">
+              Auto-saved in APK
+            </span>
+          )}
+        </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
             id="apk-update-url-input"

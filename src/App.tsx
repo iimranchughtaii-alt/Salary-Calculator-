@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Image as ImageIcon,
@@ -21,6 +22,7 @@ import {
 import { AttendanceTab } from './components/AttendanceTab';
 import { AppUpdateSettings } from './components/AppUpdateSettings';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { useAppUpdate } from './hooks/useAppUpdate';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   isValidBackupJson,
@@ -63,9 +65,11 @@ export default function App() {
   const [showDeveloperModal, setShowDeveloperModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showDesktopMenu, setShowDesktopMenu] = useState(false);
+  const [dismissUpdateBanner, setDismissUpdateBanner] = useState(false);
   const desktopMenuRef = useRef<HTMLDivElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const isOnline = useOnlineStatus();
+  const appUpdate = useAppUpdate();
 
   useEffect(() => {
     if (!showDesktopMenu) return;
@@ -379,6 +383,51 @@ export default function App() {
         </div>
       )}
 
+      {/* Automatic Update Available Banner (Shown on any tab when a new GitHub APK or Web update is ready) */}
+      {appUpdate.status === 'available' && !dismissUpdateBanner && (
+        <div className="no-print border-b border-emerald-300 bg-emerald-50 px-4 py-2.5">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-semibold text-emerald-950">
+              <Download className="h-4 w-4 shrink-0 text-emerald-700" />
+              <span>
+                {appUpdate.message ||
+                  `New update available (${appUpdate.remoteVersion ? `v${appUpdate.remoteVersion.version}` : 'Latest'}).`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {appUpdate.isNative && appUpdate.resolvedUpdateLink ? (
+                <a
+                  href={appUpdate.resolvedUpdateLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download Update</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void appUpdate.applyUpdate()}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Update Now</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDismissUpdateBanner(true)}
+                aria-label="Dismiss update banner"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-800 hover:bg-emerald-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Offline Mode Notice (shown only when offline) */}
       {!isOnline && (
         <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900">
@@ -489,8 +538,6 @@ export default function App() {
               onSwitchPeriod={switchPeriod}
               onStartNextCycle={handleStartNextCycle}
               onSaveSettings={forceSave}
-              onUpsertLoanHistory={upsertLoanHistoryEntry}
-              onDeleteLoanHistory={deleteLoanHistoryEntry}
               onExportBackup={exportBackupJson}
               onImportBackup={(json) => {
                 if (!isValidBackupJson(json)) {
@@ -507,12 +554,9 @@ export default function App() {
                 }
                 return importBackupJson(json) ? 'imported' : 'invalid';
               }}
-              onGoToAttendance={() => runGuardedAction(() => setActiveTab('attendance'))}
-              onGoToSlip={() => runGuardedAction(() => setActiveTab('slip'))}
               onNotify={notify}
             />
           )}
-          {activeTab === 'settings' && <PWAInstallButton variant="section" />}
           {activeTab === 'settings' && <AppUpdateSettings onNotify={notify} />}
 
           {activeTab === 'slip' && (
@@ -535,6 +579,8 @@ export default function App() {
               }}
               onSaveToHistory={saveCurrentSlipToHistory}
               onDeleteSavedSlip={deleteSavedSlip}
+              onUpsertLoanHistory={upsertLoanHistoryEntry}
+              onDeleteLoanHistory={deleteLoanHistoryEntry}
               onGoToSettings={() => runGuardedAction(() => setActiveTab('settings'))}
               onNotify={notify}
             />

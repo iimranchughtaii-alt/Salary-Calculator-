@@ -50,6 +50,12 @@ interface SalarySlipTabProps {
   } | null;
   onSaveToHistory: () => void;
   onDeleteSavedSlip: (id: string) => void;
+  onUpsertLoanHistory?: (entry: {
+    periodId: string;
+    totalLoan: number;
+    loanDeduction: number;
+  }) => void;
+  onDeleteLoanHistory?: (periodId: string) => void;
   onGoToSettings?: () => void;
   onNotify?: (message: string) => void;
 }
@@ -65,6 +71,8 @@ export const SalarySlipTab: React.FC<SalarySlipTabProps> = ({
   onSwitchPeriod,
   onSaveToHistory,
   onDeleteSavedSlip,
+  onUpsertLoanHistory,
+  onDeleteLoanHistory,
   onGoToSettings,
   onNotify,
 }) => {
@@ -856,7 +864,10 @@ export const SalarySlipTab: React.FC<SalarySlipTabProps> = ({
       <LoanSummaryCard
         workspace={workspace}
         savedSlips={savedSlips}
+        allowManage={Boolean(onUpsertLoanHistory || onDeleteLoanHistory)}
         showPrintToggle
+        onUpsertPeriod={onUpsertLoanHistory}
+        onDeletePeriod={onDeleteLoanHistory}
         onNotify={onNotify}
       />
 

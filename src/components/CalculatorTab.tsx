@@ -8,7 +8,6 @@ import {
   Clock,
   CreditCard,
   Download,
-  FileText,
   FolderArchive,
   Landmark,
   Plus,
@@ -34,7 +33,6 @@ import {
 import { buildLoanSummary } from '../utils/loanLedger';
 import type { DeviceSaveResult } from '../utils/nativeFileHelper';
 import { formatCurrency, formatHours } from '../utils/salaryMath';
-import { LoanSummaryCard } from './LoanSummaryCard';
 
 interface CalculatorTabProps {
   workspaces: EmployeeWorkspace[];
@@ -58,16 +56,8 @@ interface CalculatorTabProps {
   } | null;
   onStartNextCycle: () => void;
   onSaveSettings: () => boolean;
-  onUpsertLoanHistory: (entry: {
-    periodId: string;
-    totalLoan: number;
-    loanDeduction: number;
-  }) => void;
-  onDeleteLoanHistory: (periodId: string) => void;
   onExportBackup: () => Promise<DeviceSaveResult> | DeviceSaveResult | void;
   onImportBackup: (json: string) => 'imported' | 'pending' | 'invalid';
-  onGoToAttendance: () => void;
-  onGoToSlip: () => void;
   onNotify?: (message: string) => void;
 }
 
@@ -93,8 +83,8 @@ const WINDOW_TABS: {
   },
   {
     id: 'loan',
-    label: 'Loan & Ledger',
-    subtitle: 'Loan deductions, Remaining balance & Period-by-period history',
+    label: 'Loan & Deductions',
+    subtitle: 'Total loan, current deduction, advance & other deductions',
     icon: CreditCard,
   },
   {
@@ -118,12 +108,8 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   onSwitchPeriod,
   onStartNextCycle,
   onSaveSettings,
-  onUpsertLoanHistory,
-  onDeleteLoanHistory,
   onExportBackup,
   onImportBackup,
-  onGoToAttendance,
-  onGoToSlip,
   onNotify,
 }) => {
   const { employee, salaryConfig } = activeWorkspace;
@@ -131,7 +117,6 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [showPasteBackup, setShowPasteBackup] = useState(false);
   const [pastedBackupJson, setPastedBackupJson] = useState('');
-  const [activeSlice, setActiveSlice] = useState<'base' | 'ot' | 'allw' | 'ded' | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isDailyWages = salaryConfig.employmentType === 'daily_wages';
@@ -398,7 +383,7 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-800">
               <CreditCard className="h-3.5 w-3.5 shrink-0" />
-              <span>Loan &amp; Ledger</span>
+              <span>Loan &amp; Deductions</span>
             </div>
             <div className="truncate font-mono text-sm font-bold text-slate-900 tabular-nums">
               Rem: {formatCurrency(loanLedger.currentRemainingLoan)}
@@ -468,380 +453,75 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
         )}
       </section>
 
-      {/* Main Executive Overview Grid (Clean Summary — No Long Scrolling Forms) */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-12 md:items-start">
-        {/* Left Column: Live Rate Visual & Period Loan Summary */}
-        <div className="space-y-5 md:col-span-7">
-          {/* Rate & Payout Snapshot Card */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Rate &amp; Payout Snapshot
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {isDailyWages ? 'Daily Wages Rule' : 'Regular Monthly Rule'} ·{' '}
-                  {bankEnabled
-                    ? `${employee.bankName || 'Bank'} Transfer`
-                    : 'Cash Payment'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveWindow('salary')}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap"
-              >
-                <span>Edit Pay &amp; OT</span>
-                <ArrowUpRight className="h-3.5 w-3.5 text-sky-700" />
-              </button>
-            </div>
-
-            {(() => {
-              const maxRate = Math.max(1, summary.otRate, summary.hourlyRate);
-              const basicBarW = (summary.hourlyRate / maxRate) * 100;
-              const otBarW = (summary.otRate / maxRate) * 100;
-              return (
-                <div className="space-y-3">
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="text-slate-600">
-                        {isDailyWages
-                          ? 'Basic Rate (Per Day / 8)'
-                          : `Basic Rate (Basic / ${salaryConfig.daysInMonth || 30} / 8)`}
-                      </span>
-                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                        PKR {formatCurrency(summary.hourlyRate)}/hr
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        style={{ width: `${basicBarW}%` }}
-                        className="h-full bg-slate-800 transition-all duration-300"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="text-slate-600">
-                        OT Rate (Total Salary Rate)
-                      </span>
-                      <span className="font-mono font-semibold text-teal-700 tabular-nums">
-                        PKR {formatCurrency(summary.otRate)}/hr
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        style={{ width: `${otBarW}%` }}
-                        className="h-full bg-teal-600 transition-all duration-300"
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-          </section>
-
-          {/* Compact Period-by-Period Loan Summary */}
-          <LoanSummaryCard
-            workspace={activeWorkspace}
-            savedSlips={savedSlips}
-            allowManage
-            onUpsertPeriod={onUpsertLoanHistory}
-            onDeletePeriod={onDeleteLoanHistory}
-            onNotify={onNotify}
-          />
+      {/* Rate & Payout Snapshot Card (Full Width — Nothing Else Below Except Update Card) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">
+              Rate &amp; Payout Snapshot
+            </h2>
+            <p className="text-xs text-slate-500">
+              {isDailyWages ? 'Daily Wages Rule' : 'Regular Monthly Rule'} ·{' '}
+              {bankEnabled
+                ? `${employee.bankName || 'Bank'} Transfer`
+                : 'Cash Payment'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveWindow('salary')}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap"
+          >
+            <span>Edit Pay &amp; OT</span>
+            <ArrowUpRight className="h-3.5 w-3.5 text-sky-700" />
+          </button>
         </div>
 
-        {/* Right Column: Live 15-Day Salary Calculation Summary */}
-        <div className="md:col-span-5 md:sticky md:top-20">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-            <div className="border-b border-slate-100 pb-4">
-              <div className="text-xs font-medium text-slate-500">
-                Biweekly Net Payable · {salaryConfig.periodId || '15 Days'}
-              </div>
-              <div className="mt-1 font-mono text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
-                PKR {formatCurrency(summary.netSalary)}
-              </div>
-              <div className="mt-1 text-xs text-slate-500">
-                {employee.name || 'Employee'} · {summary.workingDaysLogged} paid days
-                logged
-              </div>
-
-              {/* Interactive SVG Donut Chart: Earnings & Deductions Split */}
-              {(() => {
-                const slices: {
-                  id: 'base' | 'ot' | 'allw' | 'ded';
-                  label: string;
-                  value: number;
-                  color: string;
-                  dotClass: string;
-                }[] = [
-                  {
-                    id: 'base',
-                    label: 'Base Pay',
-                    value: Math.max(0, summary.regularPay),
-                    color: '#0F172A',
-                    dotClass: 'bg-slate-900',
-                  },
-                  {
-                    id: 'ot',
-                    label: 'OT Pay',
-                    value: Math.max(0, summary.overtimePay),
-                    color: '#0F766E',
-                    dotClass: 'bg-teal-700',
-                  },
-                  {
-                    id: 'allw',
-                    label: 'Allowance',
-                    value: Math.max(0, summary.earnedAllowance),
-                    color: '#0284C7',
-                    dotClass: 'bg-sky-600',
-                  },
-                  {
-                    id: 'ded',
-                    label: 'Deductions',
-                    value: Math.max(0, summary.totalDeductions),
-                    color: '#E11D48',
-                    dotClass: 'bg-rose-600',
-                  },
-                ];
-
-                const totalVolume = Math.max(
-                  1,
-                  slices.reduce((acc, s) => acc + s.value, 0)
-                );
-                const radius = 44;
-                const circumference = 2 * Math.PI * radius;
-                let cumulativeOffset = 0;
-
-                const selected = slices.find((s) => s.id === activeSlice) || null;
-
-                return (
-                  <div className="mt-4 flex flex-col sm:flex-row md:flex-col xl:flex-row items-center gap-4 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                    <div className="relative h-28 w-28 shrink-0">
-                      <svg viewBox="0 0 120 120" shapeRendering="geometricPrecision" className="h-full w-full">
-                        <circle
-                          cx="60"
-                          cy="60"
-                          r={radius}
-                          fill="none"
-                          stroke="#E2E8F0"
-                          strokeWidth="14"
-                        />
-                        {slices.map((slice) => {
-                          const fraction = slice.value / totalVolume;
-                          const dashLength = fraction * circumference;
-                          const dashOffset = -cumulativeOffset;
-                          cumulativeOffset += dashLength;
-                          const isHighlighted =
-                            activeSlice === null || activeSlice === slice.id;
-                          return (
-                            <circle
-                              key={slice.id}
-                              cx="60"
-                              cy="60"
-                              r={radius}
-                              fill="none"
-                              stroke={slice.color}
-                              strokeWidth={activeSlice === slice.id ? 17 : 14}
-                              strokeDasharray={`${dashLength} ${circumference}`}
-                              strokeDashoffset={dashOffset}
-                              transform="rotate(-90 60 60)"
-                              opacity={isHighlighted ? 1 : 0.35}
-                              className="cursor-pointer transition-all duration-200"
-                              onClick={() =>
-                                setActiveSlice((prev) =>
-                                  prev === slice.id ? null : slice.id
-                                )
-                              }
-                            />
-                          );
-                        })}
-                      </svg>
-                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                        <span className="text-[10px] font-medium text-slate-500">
-                          {selected ? selected.label : 'Net Pay'}
-                        </span>
-                        <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">
-                          {selected
-                            ? `${((selected.value / totalVolume) * 100).toFixed(0)}%`
-                            : formatCurrency(summary.netSalary)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid w-full grid-cols-2 gap-1.5">
-                      {slices.map((slice) => {
-                        const isSelected = activeSlice === slice.id;
-                        const pct = ((slice.value / totalVolume) * 100).toFixed(0);
-                        return (
-                          <button
-                            key={slice.id}
-                            type="button"
-                            onClick={() =>
-                              setActiveSlice((prev) =>
-                                prev === slice.id ? null : slice.id
-                              )
-                            }
-                            className={`flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                              isSelected
-                                ? 'border-slate-900 bg-white shadow-sm'
-                                : 'border-slate-200/70 bg-white/80 hover:bg-white'
-                            }`}
-                          >
-                            <div className="flex w-full items-center justify-between gap-1 text-[11px] text-slate-600">
-                              <span className="inline-flex items-center gap-1.5 font-medium truncate">
-                                <span
-                                  className={`h-2 w-2 rounded-full shrink-0 ${slice.dotClass}`}
-                                />
-                                {slice.label}
-                              </span>
-                              <span className="font-mono text-[10px] text-slate-400">
-                                {pct}%
-                              </span>
-                            </div>
-                            <span className="mt-0.5 font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                              {formatCurrency(slice.value)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-
-            <div className="mt-4 space-y-3 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">
-                  {isDailyWages ? 'W. Hrs (Work Only)' : 'W. Hrs (Work + Sun/Hol)'}
-                </span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatHours(summary.totalRegularHours)} hrs (
-                  {(summary.totalRegularHours / 8).toFixed(2)} d)
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">
-                  {isDailyWages
-                    ? 'L. Hrs (Sick Leave · Non-Paid)'
-                    : 'L. Hrs (Sick Leave · Paid)'}
-                </span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                  {formatHours(summary.totalLeaveHours)} hrs (
-                  {(summary.totalLeaveHours / 8).toFixed(2)} d)
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">OT. Hrs (incl. Sunday Work)</span>
-                <span className="font-mono font-semibold text-teal-700 tabular-nums">
-                  {formatHours(summary.totalOtHours)} hrs (
-                  {(summary.totalOtHours / 8).toFixed(2)} d)
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between border-t border-slate-100 pt-2.5">
-                <span className="font-medium text-slate-700">Total Paid Hours</span>
-                <span className="font-mono font-bold text-slate-900 tabular-nums">
-                  {formatHours(summary.totalHours)} hrs (
-                  {summary.equivalentDays.toFixed(2)} d)
-                </span>
-              </div>
-
-              <div className="border-t border-slate-100 pt-3 space-y-2.5">
-                <div className="flex items-center justify-between">
+        {(() => {
+          const maxRate = Math.max(1, summary.otRate, summary.hourlyRate);
+          const basicBarW = (summary.hourlyRate / maxRate) * 100;
+          const otBarW = (summary.otRate / maxRate) * 100;
+          return (
+            <div className="space-y-3">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
                   <span className="text-slate-600">
                     {isDailyWages
-                      ? 'Work Hours Pay (Daily Wages)'
-                      : 'Regular + Sick Leave Pay'}
+                      ? 'Basic Rate (Per Day / 8)'
+                      : `Basic Rate (Basic / ${salaryConfig.daysInMonth || 30} / 8)`}
                   </span>
-                  <span className="font-mono text-slate-900 tabular-nums">
-                    PKR {formatCurrency(summary.regularPay)}
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    PKR {formatCurrency(summary.hourlyRate)}/hr
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    style={{ width: `${basicBarW}%` }}
+                    className="h-full bg-slate-800 transition-all duration-300"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
                   <span className="text-slate-600">
-                    Overtime Pay (Total Salary Rate)
+                    OT Rate (Total Salary Rate)
                   </span>
-                  <span className="font-mono text-teal-700 tabular-nums">
-                    + PKR {formatCurrency(summary.overtimePay)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between font-semibold text-slate-900">
-                  <span>Gross Salary</span>
-                  <span className="font-mono tabular-nums">
-                    PKR {formatCurrency(summary.grossSalary)}
+                  <span className="font-mono font-semibold text-teal-700 tabular-nums">
+                    PKR {formatCurrency(summary.otRate)}/hr
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-slate-700">
-                  <span>
-                    Allw. (
-                    {((summary.totalRegularHours + summary.totalLeaveHours) / 8).toFixed(
-                      2
-                    )}
-                    d / {salaryConfig.daysInMonth || 30}d)
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    + PKR {formatCurrency(summary.earnedAllowance)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-rose-700">
-                  <span>Loan + Other Deductions</span>
-                  <span className="font-mono tabular-nums">
-                    - PKR {formatCurrency(summary.totalDeductions)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs text-emerald-800 border-t border-slate-100 pt-2">
-                  <span>
-                    Food Allw. (Slip Only · {summary.foodAllowanceDays}d × PKR{' '}
-                    {formatCurrency(summary.foodAllowanceRate)})
-                  </span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    PKR {formatCurrency(summary.foodAllowancePay)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-xs text-slate-500 pt-0.5">
-                  <span>Remaining Loan After Deduction</span>
-                  <span className="font-mono font-medium text-slate-700 tabular-nums">
-                    PKR {formatCurrency(summary.remainingLoan)}
-                  </span>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    style={{ width: `${otBarW}%` }}
+                    className="h-full bg-teal-600 transition-all duration-300"
+                  />
                 </div>
               </div>
             </div>
-
-            <div className="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-1">
-              <button
-                type="button"
-                onClick={() => handleSave(false)}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 transition-colors"
-              >
-                <Save className="h-4 w-4 text-teal-400" />
-                <span>Save Settings</span>
-              </button>
-              <button
-                type="button"
-                onClick={onGoToAttendance}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-100 transition-colors"
-              >
-                <Clock className="h-4 w-4 text-teal-700" />
-                <span>Go to Time Entry</span>
-              </button>
-              <button
-                type="button"
-                onClick={onGoToSlip}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 transition-colors"
-              >
-                <FileText className="h-4 w-4" />
-                <span>View PaySlip</span>
-              </button>
-            </div>
-          </section>
-        </div>
-      </div>
+          );
+        })()}
+      </section>
 
       {/* Dedicated Zero-Scroll Settings Modal Window */}
       {activeWindow && currentWindowMeta && (
@@ -1718,16 +1398,6 @@ export const CalculatorTab: React.FC<CalculatorTabProps> = ({
                       />
                     </div>
                   </div>
-
-                  {/* Period-by-Period Loan Deduction Summary inside Loan Window */}
-                  <LoanSummaryCard
-                    workspace={activeWorkspace}
-                    savedSlips={savedSlips}
-                    allowManage
-                    onUpsertPeriod={onUpsertLoanHistory}
-                    onDeletePeriod={onDeleteLoanHistory}
-                    onNotify={onNotify}
-                  />
                 </div>
               )}
 

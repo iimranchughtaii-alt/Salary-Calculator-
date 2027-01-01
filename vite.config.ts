@@ -166,7 +166,12 @@ function legacyWebViewCssPlugin(): Plugin {
   };
 }
 
-function versionJsonPlugin(version: string, buildNumber: string, buildTime: string): Plugin {
+function versionJsonPlugin(
+  version: string,
+  buildNumber: string,
+  buildTime: string,
+  githubRepo: string
+): Plugin {
   return {
     name: 'emit-version-json',
     apply: 'build',
@@ -179,6 +184,7 @@ function versionJsonPlugin(version: string, buildNumber: string, buildTime: stri
             version,
             buildNumber: buildNumber || null,
             buildTime,
+            githubRepo: githubRepo || null,
           },
           null,
           2
@@ -194,6 +200,7 @@ export default defineConfig(() => {
     ? (JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8')) as { version?: string }).version || '1.0.0'
     : '1.0.0';
   const buildNumber = (process.env.VITE_APP_BUILD_NUMBER || '').trim();
+  const githubRepo = (process.env.VITE_GITHUB_REPO || '').trim();
   const buildTime = new Date().toISOString();
 
   return {
@@ -201,13 +208,14 @@ export default defineConfig(() => {
       __APP_VERSION__: JSON.stringify(pkgVersion),
       __APP_BUILD__: JSON.stringify(buildNumber),
       __BUILD_TIME__: JSON.stringify(buildTime),
+      __GITHUB_REPO__: JSON.stringify(githubRepo),
     },
     plugins: [
       react(),
       tailwindcss(),
       disabledHmrGuardPlugin(),
       legacyWebViewCssPlugin(),
-      versionJsonPlugin(pkgVersion, buildNumber, buildTime),
+      versionJsonPlugin(pkgVersion, buildNumber, buildTime, githubRepo),
       VitePWA({
         registerType: 'prompt',
         includeAssets: [
