@@ -74,6 +74,13 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
     [workspace, savedSlips]
   );
 
+  const installmentNumbers = useMemo(() => {
+    let count = 0;
+    return ledger.scheduleRows.map((row) =>
+      row.status === 'skipped' ? null : ++count
+    );
+  }, [ledger.scheduleRows]);
+
   const regularInstallment = useMemo(
     () => getRegularInstallmentAmount(ledger.scheduleRows, workspace.salaryConfig.loanDeduction),
     [ledger.scheduleRows, workspace.salaryConfig.loanDeduction]
@@ -554,7 +561,9 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono text-[11px] font-semibold text-slate-400">
-                          #{idx + 1}
+                          {installmentNumbers[idx] !== null
+                            ? `#${installmentNumbers[idx]}`
+                            : '—'}
                         </span>
                         <span className="font-mono text-xs font-bold text-slate-900">
                           {row.deductionDate}
@@ -763,7 +772,9 @@ export const LoanSummaryCard: React.FC<LoanSummaryCardProps> = ({
                             : 'hover:bg-slate-50/70'
                         }
                       >
-                        <td className="py-2.5 pr-2 text-slate-400">{idx + 1}</td>
+                        <td className="py-2.5 pr-2 text-slate-400">
+                          {installmentNumbers[idx] !== null ? installmentNumbers[idx] : '—'}
+                        </td>
                         <td className="py-2.5 px-2">
                           <div className="font-semibold text-slate-900">
                             {row.deductionDate}

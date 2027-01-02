@@ -359,6 +359,7 @@ export async function buildLoanLedgerJpg(
     );
     y += rowH;
   } else {
+    let jpgInstallmentNo = 0;
     scheduleRows.forEach((row, rIdx) => {
       const isPaid = row.status === 'paid';
       const isSkipped = row.status === 'skipped';
@@ -384,13 +385,14 @@ export async function buildLoanLedgerJpg(
       });
 
       const statusLabel = isPaid ? 'PAID' : isSkipped ? 'SKIPPED' : 'PENDING';
+      const rowNumLabel = isSkipped ? '—' : String(++jpgInstallmentNo);
 
       colX = margin;
       // #
       ctx.fillStyle = '#475569';
       ctx.textAlign = 'center';
       ctx.font = `600 18px ${mono}`;
-      ctx.fillText(String(rIdx + 1), colX + colWidths[0] / 2, y + 29);
+      ctx.fillText(rowNumLabel, colX + colWidths[0] / 2, y + 29);
       colX += colWidths[0];
 
       // Deduction Date (07-MM-YYYY / 22-MM-YYYY) + short period label
@@ -834,6 +836,7 @@ export function buildLoanLedgerPdf(
     });
     y += rowH;
   } else {
+    let pdfInstallmentNo = 0;
     scheduleRows.forEach((row, idx) => {
       if (y + rowH > pageHeight - 24) {
         doc.addPage();
@@ -867,12 +870,13 @@ export function buildLoanLedgerPdf(
       });
 
       const statusLabel = isPaid ? 'PAID' : isSkipped ? 'SKIPPED' : 'PENDING';
+      const rowNumLabel = isSkipped ? '-' : String(++pdfInstallmentNo);
 
       cx = margin;
       doc.setFont('courier', 'normal');
       doc.setFontSize(7.6);
       doc.setTextColor(71, 85, 105);
-      doc.text(String(idx + 1), colXCenter(cx, colW[0]), y + 4.4, { align: 'center' });
+      doc.text(rowNumLabel, colXCenter(cx, colW[0]), y + 4.4, { align: 'center' });
       cx += colW[0];
 
       doc.setFont('courier', 'bold');

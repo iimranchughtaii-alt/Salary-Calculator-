@@ -824,7 +824,7 @@ export function buildLoanSummary(
     rows,
     scheduleRows,
     totalPeriodsCount: rows.length,
-    totalInstallmentsCount: scheduleRows.length,
+    totalInstallmentsCount: paidInstallmentsCount + pendingInstallmentsCount,
     paidInstallmentsCount,
     pendingInstallmentsCount,
     skippedInstallmentsCount,
@@ -855,18 +855,21 @@ export function buildWhatsAppLoanSummaryText(
   if (items.length === 0) {
     lines.push('No loan deduction periods recorded yet.');
   } else {
-    items.forEach((row, idx) => {
+    let installmentNo = 0;
+    items.forEach((row) => {
+      const isSkipped = row.status === 'skipped';
+      const prefix = isSkipped ? '•' : `${++installmentNo}.`;
       const statusLabel =
         row.status === 'paid'
           ? 'PAID'
-          : row.status === 'skipped'
+          : isSkipped
           ? 'SKIPPED'
           : 'PENDING';
       const currentTag = row.isCurrent ? ' (Current)' : '';
       lines.push(
-        `${idx + 1}. ${row.deductionDate}${currentTag} [${statusLabel}]: Loan ${formatCurrency(
+        `${prefix} ${row.deductionDate}${currentTag} [${statusLabel}]: Loan ${formatCurrency(
           row.totalLoan
-        )} | Ded -${formatCurrency(row.loanDeduction)} | Rem ${formatCurrency(
+        )} | Ded ${isSkipped ? '0.00' : `-${formatCurrency(row.loanDeduction)}`} | Rem ${formatCurrency(
           row.remainingLoan
         )}`
       );
